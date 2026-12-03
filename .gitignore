@@ -18,3 +18,7 @@ coverage/
 # Système
 .DS_Store
 Thumbs.db
+# Base de données SQLite
+server/data/*.db
+server/data/*.db-shm
+server/data/*.db-wal
