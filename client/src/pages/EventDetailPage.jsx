@@ -210,7 +210,7 @@ export default function EventDetailPage() {
     <div className="grid" style={{ gap: '1.25rem' }}>
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         {event.banner_url && (
-          <img src={event.banner_url} alt={event.title} style={{ width: '100%', maxHeight: 300, objectFit: 'cover' }} />
+          <img src={event.banner_url} alt={event.title} className="event-detail-banner" />
         )}
         <div style={{ padding: '1.25rem' }}>
           <div className="row" style={{ marginBottom: '0.5rem' }}>
@@ -549,7 +549,7 @@ export default function EventDetailPage() {
           </div>
         )}
 
-        <div className="between" style={{ paddingTop: '0.75rem', borderTop: '1px solid var(--border)' }}>
+        <div className="between responsive-stack-xs" style={{ paddingTop: '0.75rem', borderTop: '1px solid var(--border)' }}>
           <div>
             <div className="muted">Total estimé ({totalSelected} billet(s))</div>
             <strong style={{ fontSize: '1.25rem' }}>{formatMoney(estimatedSubtotal)}</strong>

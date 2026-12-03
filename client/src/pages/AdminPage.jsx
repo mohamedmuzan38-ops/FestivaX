@@ -129,7 +129,7 @@ export default function AdminPage() {
           <p className="muted">Aucun événement enregistré.</p>
         ) : (
           <div className="table-wrap">
-            <table>
+            <table className="responsive-table">
               <thead>
                 <tr>
                   <th>Titre</th>
@@ -143,12 +143,12 @@ export default function AdminPage() {
               <tbody>
                 {data.events.map((ev) => (
                   <tr key={ev.id}>
-                    <td><strong>{ev.title}</strong></td>
-                    <td>{ev.organizer_name}</td>
-                    <td>{formatDate(ev.start_at)}</td>
-                    <td>{ev.sold_tickets} / {ev.max_capacity}</td>
-                    <td><StatusBadge status={ev.status} /></td>
-                    <td className="row">
+                    <td data-label="Titre"><strong>{ev.title}</strong></td>
+                    <td data-label="Organisateur">{ev.organizer_name}</td>
+                    <td data-label="Date">{formatDate(ev.start_at)}</td>
+                    <td data-label="Billets">{ev.sold_tickets} / {ev.max_capacity}</td>
+                    <td data-label="Statut"><StatusBadge status={ev.status} /></td>
+                    <td data-label="Actions" className="row">
                       {ev.status !== 'published' && (
                         <button type="button" className="btn btn-success btn-sm" onClick={() => moderateEvent(ev, 'published')}>
                           Publier
@@ -179,18 +179,18 @@ export default function AdminPage() {
       <div className="card">
         <h2 style={{ marginTop: 0 }}>Utilisateurs ({data.users.length})</h2>
         <div className="table-wrap">
-          <table>
+          <table className="responsive-table">
             <thead>
               <tr><th>Nom</th><th>E-mail</th><th>Rôle</th><th>Statut</th><th>Action</th></tr>
             </thead>
             <tbody>
               {data.users.map((u) => (
                 <tr key={u.id}>
-                  <td>{u.name}</td>
-                  <td>{u.email}</td>
-                  <td><span className="badge badge-info">{u.role}</span></td>
-                  <td><StatusBadge status={u.status} /></td>
-                  <td>
+                  <td data-label="Nom">{u.name}</td>
+                  <td data-label="E-mail">{u.email}</td>
+                  <td data-label="Rôle"><span className="badge badge-info">{u.role}</span></td>
+                  <td data-label="Statut"><StatusBadge status={u.status} /></td>
+                  <td data-label="Action">
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => toggleUserStatus(u)}>
                       {u.status === 'active' ? 'Suspendre' : 'Réactiver'}
                     </button>
@@ -208,18 +208,18 @@ export default function AdminPage() {
           <p className="muted">Aucun litige en cours.</p>
         ) : (
           <div className="table-wrap">
-            <table>
+            <table className="responsive-table">
               <thead>
                 <tr><th>Commande</th><th>Motif</th><th>Montant</th><th>Statut</th><th>Action</th></tr>
               </thead>
               <tbody>
                 {data.disputes.map((d) => (
                   <tr key={d.id}>
-                    <td><code>{d.order_number}</code></td>
-                    <td>{d.reason}</td>
-                    <td>{formatMoney(d.total_cents)}</td>
-                    <td><StatusBadge status={d.status} /></td>
-                    <td className="row">
+                    <td data-label="Commande"><code>{d.order_number}</code></td>
+                    <td data-label="Motif">{d.reason}</td>
+                    <td data-label="Montant">{formatMoney(d.total_cents)}</td>
+                    <td data-label="Statut"><StatusBadge status={d.status} /></td>
+                    <td data-label="Action" className="row">
                       {d.status === 'open' && (
                         <>
                           <button type="button" className="btn btn-success btn-sm" onClick={() => resolveDispute(d.id, 'approved')}>
@@ -242,17 +242,17 @@ export default function AdminPage() {
       <div className="card">
         <h2 style={{ marginTop: 0 }}>Journal d’audit récent</h2>
         <div className="table-wrap">
-          <table>
+          <table className="responsive-table">
             <thead>
               <tr><th>Date</th><th>Acteur</th><th>Action</th><th>Cible</th></tr>
             </thead>
             <tbody>
               {data.auditLogs.slice(0, 15).map((l) => (
                 <tr key={l.id}>
-                  <td>{formatDate(l.created_at)}</td>
-                  <td>{l.actor_email || '-'}</td>
-                  <td><code>{l.action}</code></td>
-                  <td>{l.target_type} {l.target_id}</td>
+                  <td data-label="Date">{formatDate(l.created_at)}</td>
+                  <td data-label="Acteur">{l.actor_email || '-'}</td>
+                  <td data-label="Action"><code>{l.action}</code></td>
+                  <td data-label="Cible">{l.target_type} {l.target_id}</td>
                 </tr>
               ))}
             </tbody>

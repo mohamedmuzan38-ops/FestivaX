@@ -48,6 +48,8 @@ export default function OrganizerDashboardPage() {
   });
 
   const [newTicketTypeForm, setNewTicketTypeForm] = useState(createTicketCategory('vip'));
+  const [editingTtId, setEditingTtId] = useState(null);
+  const [editingTtQty, setEditingTtQty] = useState('');
   const [promoForm, setPromoForm] = useState({ code: '', discount_type: 'percent', discount_value: 15, max_uses: 50 });
   const [sessionForm, setSessionForm] = useState({ title: '', speaker: '', room: '', start_at: '', end_at: '' });
   const [teamForm, setTeamForm] = useState({ email: '', name: '', role: 'scanner' });
@@ -678,10 +680,10 @@ export default function OrganizerDashboardPage() {
 
           <div className="card">
             <div className="between">
-              <div className="row" style={{ flex: 1 }}>
+              <div className="row responsive-stack-xs" style={{ flex: '1 1 260px', minWidth: 0 }}>
                 <select
                   className="select"
-                  style={{ maxWidth: 360 }}
+                  style={{ flex: '1 1 220px', minWidth: 0, maxWidth: '100%' }}
                   value={selectedId}
                   onChange={(e) => setSelectedId(e.target.value)}
                 >
@@ -689,10 +691,12 @@ export default function OrganizerDashboardPage() {
                     <option key={ev.id} value={ev.id}>{ev.title} ({ev.status})</option>
                   ))}
                 </select>
-                <StatusBadge status={currentEvent.status} />
-                <Link to={`/events/${currentEvent.id}`} className="btn btn-secondary btn-sm">
-                  <ExternalLink size={14} /> Voir page publique
-                </Link>
+                <div className="row">
+                  <StatusBadge status={currentEvent.status} />
+                  <Link to={`/events/${currentEvent.id}`} className="btn btn-secondary btn-sm">
+                    <ExternalLink size={14} /> Voir page publique
+                  </Link>
+                </div>
               </div>
               <div className="row">
                 <label className="btn btn-secondary btn-sm" style={{ cursor: 'pointer' }}>
@@ -824,17 +828,17 @@ export default function OrganizerDashboardPage() {
                       <p className="muted">Aucun scan enregistré pour l’instant.</p>
                     ) : (
                       <div className="table-wrap">
-                        <table>
+                        <table className="responsive-table">
                           <thead>
                             <tr><th>Participant</th><th>Résultat</th><th>Point</th><th>Heure</th></tr>
                           </thead>
                           <tbody>
                             {dash.recentScans.slice(0, 8).map((s) => (
                               <tr key={s.id}>
-                                <td>{s.attendee_name || '-'}</td>
-                                <td><StatusBadge status={s.result} /></td>
-                                <td>{s.entry_point}</td>
-                                <td>{formatDate(s.scanned_at)}</td>
+                                <td data-label="Participant">{s.attendee_name || '-'}</td>
+                                <td data-label="Résultat"><StatusBadge status={s.result} /></td>
+                                <td data-label="Point">{s.entry_point}</td>
+                                <td data-label="Heure">{formatDate(s.scanned_at)}</td>
                               </tr>
                             ))}
                           </tbody>
@@ -956,20 +960,46 @@ export default function OrganizerDashboardPage() {
                             <span className="muted" style={{ fontSize: '0.78rem' }}>
                               Vendus : {tt.quantity_sold} / {tt.quantity_total} ({tt.available} restant(s))
                             </span>
-                            <div className="row" style={{ gap: '0.35rem' }}>
+                            {editingTtId === tt.id ? (
+                              <div className="row" style={{ gap: '0.35rem' }}>
+                                <input
+                                  type="number"
+                                  min={Math.max(1, tt.quantity_sold + tt.quantity_reserved)}
+                                  className="input"
+                                  style={{ width: 90, padding: '0.35rem 0.5rem' }}
+                                  value={editingTtQty}
+                                  onChange={(e) => setEditingTtQty(e.target.value)}
+                                />
+                                <button
+                                  type="button"
+                                  className="btn btn-primary btn-sm"
+                                  onClick={async () => {
+                                    await handleUpdateTicketSeats(tt.id, Number(editingTtQty));
+                                    setEditingTtId(null);
+                                  }}
+                                >
+                                  OK
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => setEditingTtId(null)}
+                                >
+                                  Annuler
+                                </button>
+                              </div>
+                            ) : (
                               <button
                                 type="button"
                                 className="btn btn-secondary btn-sm"
                                 onClick={() => {
-                                  const next = window.prompt(`Nouveau nombre total de places pour "${tt.name}" :`, String(tt.quantity_total));
-                                  if (next !== null && next.trim() !== '') {
-                                    handleUpdateTicketSeats(tt.id, Number(next));
-                                  }
+                                  setEditingTtId(tt.id);
+                                  setEditingTtQty(String(tt.quantity_total));
                                 }}
                               >
                                 Modifier places
                               </button>
-                            </div>
+                            )}
                           </div>
                         </div>
                       ))}
@@ -995,21 +1025,21 @@ export default function OrganizerDashboardPage() {
                     </div>
                   </div>
                   <div className="table-wrap">
-                    <table>
+                    <table className="responsive-table">
                       <thead>
                         <tr><th>Billet</th><th>Participant</th><th>Type</th><th>Statut</th><th>Actions</th></tr>
                       </thead>
                       <tbody>
                         {dash.attendees.map((a) => (
                           <tr key={a.id}>
-                            <td><code>{a.ticket_number}</code></td>
-                            <td>
+                            <td data-label="Billet"><code>{a.ticket_number}</code></td>
+                            <td data-label="Participant">
                               <div>{a.attendee_name}</div>
-                              <div className="muted" style={{ fontSize: '0.8rem' }}>{a.attendee_email}</div>
+                              <div className="muted" style={{ fontSize: '0.8rem' }}>{a.attendee_email || a.attendee_phone || '-'}</div>
                             </td>
-                            <td>{a.ticket_type_name}</td>
-                            <td><StatusBadge status={a.status} /></td>
-                            <td>
+                            <td data-label="Type">{a.ticket_type_name}</td>
+                            <td data-label="Statut"><StatusBadge status={a.status} /></td>
+                            <td data-label="Actions">
                               {a.status === 'valid' && (
                                 <button
                                   type="button"
@@ -1032,19 +1062,19 @@ export default function OrganizerDashboardPage() {
                 <div className="card">
                   <h3 style={{ marginTop: 0 }}>Commandes</h3>
                   <div className="table-wrap">
-                    <table>
+                    <table className="responsive-table">
                       <thead>
                         <tr><th>N°</th><th>Acheteur</th><th>Total</th><th>Méthode</th><th>Statut</th><th>Action</th></tr>
                       </thead>
                       <tbody>
                         {dash.orders.map((o) => (
                           <tr key={o.id}>
-                            <td><code>{o.order_number}</code></td>
-                            <td>{o.buyer_name} ({o.buyer_email})</td>
-                            <td>{formatMoney(o.total_cents, o.currency)}</td>
-                            <td>{o.payment_method}</td>
-                            <td><StatusBadge status={o.status} /></td>
-                            <td>
+                            <td data-label="N°"><code>{o.order_number}</code></td>
+                            <td data-label="Acheteur">{o.buyer_name} ({o.buyer_email})</td>
+                            <td data-label="Total">{formatMoney(o.total_cents, o.currency)}</td>
+                            <td data-label="Méthode">{o.payment_method}</td>
+                            <td data-label="Statut"><StatusBadge status={o.status} /></td>
+                            <td data-label="Action">
                               {o.status === 'pending_approval' && (
                                 <button type="button" className="btn btn-success btn-sm" onClick={() => handleApproveOrder(o.id)}>
                                   <CheckCircle size={14} /> Approuver

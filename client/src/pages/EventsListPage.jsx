@@ -38,13 +38,14 @@ export default function EventsListPage() {
     <div>
       <section className="hero">
         <div className="between" style={{ gap: '1.25rem' }}>
-          <div style={{ flex: '1 1 340px' }}>
+          <div style={{ flex: '1 1 280px', minWidth: 0 }}>
             <h1>Découvrez les événements et réservez en moins de 2 minutes</h1>
             <p style={{ margin: 0, opacity: 0.92 }}>
               Billetterie instantanée, QR code sécurisé et contrôle d’accès rapide à l’entrée.
             </p>
           </div>
           <div
+            className="hero-logo-box"
             style={{
               background: 'rgba(255, 255, 255, 0.96)',
               borderRadius: 14,
@@ -55,7 +56,7 @@ export default function EventsListPage() {
             <img
               src="/logo-festivax.png"
               alt="FestivaX — Créez, Organisez, Partagez vos événements"
-              style={{ height: 92, width: 'auto', display: 'block', objectFit: 'contain' }}
+              style={{ height: 84, maxWidth: '100%', width: 'auto', display: 'block', objectFit: 'contain' }}
             />
           </div>
         </div>
@@ -111,7 +112,7 @@ export default function EventsListPage() {
             </select>
           </div>
         </div>
-        <div className="row" style={{ marginTop: '0.85rem', justifyContent: 'flex-end' }}>
+        <div className="row responsive-stack-xs" style={{ marginTop: '0.85rem', justifyContent: 'flex-end' }}>
           <button
             type="button"
             className="btn btn-secondary btn-sm"

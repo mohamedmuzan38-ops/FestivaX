@@ -25,7 +25,7 @@ export default function QRDisplay({ value, size = 160, label }) {
         alt={label || 'QR Code du billet'}
         width={size}
         height={size}
-        style={{ borderRadius: 8, border: '1px solid var(--border)', background: '#fff', padding: 4 }}
+        style={{ borderRadius: 8, border: '1px solid var(--border)', background: '#fff', padding: 4, maxWidth: '100%', height: 'auto' }}
       />
       {label && <span className="muted" style={{ fontSize: '0.78rem', fontFamily: 'monospace' }}>{label}</span>}
     </div>

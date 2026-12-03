@@ -22,8 +22,15 @@
   box-sizing: border-box;
 }
 
+html,
 body {
   margin: 0;
+  padding: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+body {
   font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   background: var(--bg);
   color: var(--text);
@@ -31,15 +38,37 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 a {
   color: inherit;
   text-decoration: none;
 }
 
+.app-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  overflow-x: clip;
+}
+
 .container {
-  max-width: 1180px;
+  width: 100%;
+  max-width: 1200px;
   margin: 0 auto;
   padding: 1rem;
+  flex: 1;
+}
+
+.container--full {
+  max-width: 100%;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .navbar {
@@ -51,14 +80,30 @@ a {
 }
 
 .navbar-inner {
-  max-width: 1180px;
+  max-width: 1200px;
   margin: 0 auto;
-  padding: 0.75rem 1rem;
+  padding: 0.7rem 1rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  flex-wrap: wrap;
+}
+
+.nav-toggle-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.nav-mobile-drawer {
+  display: none;
 }
 
 .brand {
@@ -68,6 +113,7 @@ a {
   font-weight: 800;
   font-size: 1.15rem;
   color: var(--primary);
+  flex-shrink: 0;
 }
 
 .nav-links {
@@ -101,6 +147,7 @@ a {
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   padding: 1.25rem;
+  min-width: 0;
 }
 
 .grid {
@@ -108,16 +155,20 @@ a {
   gap: 1rem;
 }
 
+.grid > * {
+  min-width: 0;
+}
+
 .grid-2 {
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
 }
 
 .grid-3 {
-  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
 }
 
 .grid-4 {
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
 }
 
 .btn {
@@ -424,13 +475,13 @@ th {
    ========================================================= */
 .fx-auth-stage {
   position: relative;
-  min-height: calc(100vh - 96px);
+  flex: 1;
+  min-height: calc(100vh - 76px);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 2rem 1rem;
-  margin: -1rem calc(50% - 50vw) -1rem;
-  width: 100vw;
+  width: 100%;
   background:
     radial-gradient(circle at 12% 20%, rgba(165, 160, 255, 0.36) 0%, transparent 32%),
     radial-gradient(circle at 90% 18%, rgba(112, 92, 245, 0.28) 0%, transparent 30%),
@@ -1372,4 +1423,272 @@ th {
   background: rgba(255, 255, 255, 0.12);
   border-color: rgba(192, 132, 252, 0.35);
   color: #ffffff;
+}
+
+/* =========================================================
+   Comprehensive Responsive System (Desktop / Tablet / Mobile)
+   ========================================================= */
+.event-detail-banner {
+  width: 100%;
+  height: 300px;
+  object-fit: cover;
+  display: block;
+}
+
+.public-ticket-banner {
+  width: 100%;
+  height: 240px;
+  object-fit: cover;
+  display: block;
+}
+
+.qr-reader-region {
+  width: 100%;
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: 12px;
+}
+
+.qr-reader-region video {
+  width: 100% !important;
+  height: auto !important;
+  border-radius: 10px;
+}
+
+.tabs {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+}
+
+.alert {
+  overflow-wrap: anywhere;
+}
+
+/* Large Desktop (>= 1280px) */
+@media (min-width: 1280px) {
+  .container {
+    max-width: 1240px;
+    padding: 1.35rem 1.5rem 2.5rem;
+  }
+  .navbar-inner {
+    max-width: 1240px;
+    padding: 0.75rem 1.5rem;
+  }
+}
+
+/* Tablet (<= 1024px) */
+@media (max-width: 1024px) {
+  .grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tier-select-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Tablet & Mobile Navigation Drawer (<= 820px) */
+@media (max-width: 820px) {
+  .nav-links--desktop {
+    display: none;
+  }
+  .nav-toggle-btn {
+    display: inline-flex;
+  }
+  .nav-mobile-drawer.open {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    padding: 0.75rem 1rem 1rem;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .nav-mobile-drawer .nav-link {
+    width: 100%;
+    padding: 0.65rem 0.85rem;
+    min-height: 44px;
+    font-size: 0.95rem;
+  }
+  .nav-mobile-actions {
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-top: 0.35rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--border);
+  }
+  .nav-mobile-actions > * {
+    flex: 1 1 140px;
+    min-height: 44px;
+  }
+}
+
+/* Mobile & Stacked Responsive Tables (<= 768px) */
+@media (max-width: 768px) {
+  .hero {
+    padding: 1.35rem 1.1rem;
+  }
+  .event-detail-banner {
+    height: 210px;
+  }
+  .public-ticket-banner {
+    height: 185px;
+  }
+  .grid-2,
+  .grid-3,
+  .tier-select-grid {
+    grid-template-columns: 1fr;
+  }
+
+  /* Prevent iOS Safari zoom on input focus */
+  .input,
+  .select,
+  .textarea,
+  .fx-auth-input,
+  .phone-number-input {
+    font-size: 16px;
+  }
+
+  /* Comfortable touch targets */
+  .btn:not(.btn-sm),
+  .tier-qty-btn {
+    min-height: 44px;
+  }
+  .btn-sm {
+    min-height: 36px;
+  }
+
+  /* Transform wide data tables into mobile card stacks */
+  .table-wrap {
+    overflow-x: visible;
+  }
+  table.responsive-table,
+  table.responsive-table tbody,
+  table.responsive-table tr,
+  table.responsive-table td {
+    display: block;
+    width: 100%;
+  }
+  table.responsive-table thead {
+    display: none;
+  }
+  table.responsive-table tr {
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 0.65rem 0.8rem;
+    margin-bottom: 0.75rem;
+  }
+  table.responsive-table td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.42rem 0;
+    border-bottom: 1px solid rgba(203, 213, 225, 0.55);
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  table.responsive-table td:last-child {
+    border-bottom: none;
+    padding-bottom: 0.15rem;
+  }
+  table.responsive-table td::before {
+    content: attr(data-label);
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    color: var(--text-muted);
+    text-align: left;
+    flex-shrink: 0;
+    padding-top: 2px;
+  }
+  table.responsive-table td > * {
+    max-width: 68%;
+  }
+  table.responsive-table td.row {
+    justify-content: flex-end;
+  }
+}
+
+/* Small Smartphones (<= 540px) */
+@media (max-width: 540px) {
+  .container {
+    padding: 0.75rem;
+  }
+  .card {
+    padding: 0.95rem;
+  }
+  .grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.65rem;
+  }
+  .kpi-value {
+    font-size: 1.3rem;
+  }
+  .hero-logo-box {
+    width: 100%;
+    display: flex;
+    justify-content: center;
+  }
+  .ticket-tier-body {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ticket-tier-qr-box {
+    align-self: center;
+  }
+  .ticket-tier-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ticket-tier-foot .row {
+    width: 100%;
+  }
+  .ticket-tier-foot .btn {
+    flex: 1 1 auto;
+  }
+  .fx-auth-social-row {
+    grid-template-columns: 1fr;
+  }
+  .fx-auth-dots {
+    display: none;
+  }
+  .fx-auth-left {
+    padding: 1.35rem 1.15rem 1.1rem;
+  }
+  .fx-auth-scene {
+    margin: 0.5rem -1.15rem -1.1rem;
+    height: 135px;
+  }
+  .fx-auth-ticket-stub {
+    margin-left: 1rem;
+    margin-bottom: 2.75rem;
+    transform: rotate(-6deg) scale(0.9);
+  }
+  .fx-auth-quote {
+    left: 1.1rem;
+    font-size: 0.92rem;
+  }
+  .fx-auth-right {
+    padding: 1.4rem 1.1rem;
+  }
+  .responsive-stack-xs {
+    flex-direction: column;
+    align-items: stretch !important;
+  }
+  .responsive-stack-xs > .btn,
+  .responsive-stack-xs > a.btn {
+    width: 100%;
+  }
+}
+
+/* Very Narrow Phones (<= 380px) */
+@media (max-width: 380px) {
+  .grid-4 {
+    grid-template-columns: 1fr;
+  }
 }

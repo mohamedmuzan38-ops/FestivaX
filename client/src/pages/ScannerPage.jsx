@@ -285,7 +285,7 @@ export default function ScannerPage() {
           <Camera size={20} />
           {cameraActive ? 'Arrêter la caméra' : 'Scanner avec l’appareil photo'}
         </button>
-        <div id="qr-reader-region" style={{ marginTop: cameraActive ? '0.85rem' : 0 }} />
+        <div id="qr-reader-region" className="qr-reader-region" style={{ marginTop: cameraActive ? '0.85rem' : 0 }} />
 
         <form
           style={{ marginTop: '1rem' }}
@@ -296,7 +296,7 @@ export default function ScannerPage() {
           }}
         >
           <label className="label">Ou saisir / coller un jeton QR</label>
-          <div className="row">
+          <div className="row responsive-stack-xs">
             <input
               className="input"
               style={{ flex: 1 }}
@@ -311,7 +311,7 @@ export default function ScannerPage() {
 
       <div className="card">
         <h2 style={{ marginTop: 0, fontSize: '1.05rem' }}>Recherche manuelle (QR illisible)</h2>
-        <form className="row" onSubmit={handleSearch}>
+        <form className="row responsive-stack-xs" onSubmit={handleSearch}>
           <input
             className="input"
             style={{ flex: 1 }}

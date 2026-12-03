@@ -126,7 +126,7 @@ export default function MyTicketsPage() {
               />
             </div>
             <div style={{ display: 'flex', alignItems: 'flex-end' }}>
-              <button type="submit" className="btn btn-primary">
+              <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
                 <Search size={16} /> Retrouver mes billets
               </button>
             </div>
@@ -187,7 +187,7 @@ export default function MyTicketsPage() {
         <div className="card">
           <h2 style={{ marginTop: 0 }}>Historique des commandes</h2>
           <div className="table-wrap">
-            <table>
+            <table className="responsive-table">
               <thead>
                 <tr>
                   <th>Commande</th>
@@ -201,12 +201,12 @@ export default function MyTicketsPage() {
               <tbody>
                 {orders.map((o) => (
                   <tr key={o.id}>
-                    <td><code>{o.order_number}</code></td>
-                    <td>{o.event_title}</td>
-                    <td>{formatMoney(o.total_cents, o.currency)}</td>
-                    <td>{o.receipt_number || '-'}</td>
-                    <td><StatusBadge status={o.status} /></td>
-                    <td>
+                    <td data-label="Commande"><code>{o.order_number}</code></td>
+                    <td data-label="Événement">{o.event_title}</td>
+                    <td data-label="Montant">{formatMoney(o.total_cents, o.currency)}</td>
+                    <td data-label="Reçu">{o.receipt_number || '-'}</td>
+                    <td data-label="Statut"><StatusBadge status={o.status} /></td>
+                    <td data-label="Actions">
                       {['paid', 'reserved', 'pending_approval'].includes(o.status) && (
                         <button
                           type="button"

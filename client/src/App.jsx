@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import Navbar from './components/Navbar.jsx';
 import EventsListPage from './pages/EventsListPage.jsx';
@@ -20,45 +20,57 @@ function ProtectedRoute({ roles, children }) {
   return children;
 }
 
+function AppShell() {
+  const location = useLocation();
+  const { user } = useAuth();
+  const isFullAuthStage = location.pathname === '/auth' && !user;
+
+  return (
+    <div className="app-shell">
+      <Navbar />
+      <main className={isFullAuthStage ? 'container container--full' : 'container'}>
+        <Routes>
+          <Route path="/" element={<EventsListPage />} />
+          <Route path="/events/:id" element={<EventDetailPage />} />
+          <Route path="/checkout/:orderId" element={<CheckoutPage />} />
+          <Route path="/tickets" element={<MyTicketsPage />} />
+          <Route path="/ticket/:shareToken" element={<PublicTicketPage />} />
+          <Route path="/auth" element={<AuthPage />} />
+          <Route
+            path="/organizer"
+            element={
+              <ProtectedRoute roles={['organizer', 'admin']}>
+                <OrganizerDashboardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/scanner"
+            element={
+              <ProtectedRoute roles={['organizer', 'scanner', 'admin']}>
+                <ScannerPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin"
+            element={
+              <ProtectedRoute roles={['admin']}>
+                <AdminPage />
+              </ProtectedRoute>
+            }
+          />
+        </Routes>
+      </main>
+    </div>
+  );
+}
+
 export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Navbar />
-        <main className="container">
-          <Routes>
-            <Route path="/" element={<EventsListPage />} />
-            <Route path="/events/:id" element={<EventDetailPage />} />
-            <Route path="/checkout/:orderId" element={<CheckoutPage />} />
-            <Route path="/tickets" element={<MyTicketsPage />} />
-            <Route path="/ticket/:shareToken" element={<PublicTicketPage />} />
-            <Route path="/auth" element={<AuthPage />} />
-            <Route
-              path="/organizer"
-              element={
-                <ProtectedRoute roles={['organizer', 'admin']}>
-                  <OrganizerDashboardPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/scanner"
-              element={
-                <ProtectedRoute roles={['organizer', 'scanner', 'admin']}>
-                  <ScannerPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/admin"
-              element={
-                <ProtectedRoute roles={['admin']}>
-                  <AdminPage />
-                </ProtectedRoute>
-              }
-            />
-          </Routes>
-        </main>
+        <AppShell />
       </BrowserRouter>
     </AuthProvider>
   );

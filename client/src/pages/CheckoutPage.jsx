@@ -129,7 +129,7 @@ export default function CheckoutPage() {
             </button>
           </div>
 
-          <div className="row">
+          <div className="row responsive-stack-xs">
             <button type="button" className="btn btn-success" disabled={paying} onClick={() => handlePay(false)}>
               <CheckCircle2 size={17} />
               {paying ? 'Traitement...' : `Confirmer le paiement (${formatMoney(order.total_cents, order.currency)})`}

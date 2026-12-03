@@ -40,7 +40,7 @@ export default function PublicTicketPage() {
   return (
     <div className="grid" style={{ maxWidth: 820, margin: '0 auto', gap: '1.25rem' }}>
       <div className="card" style={{ padding: '1rem 1.25rem' }}>
-        <div className="between">
+        <div className="between responsive-stack-xs">
           <div className="row">
             {ticket.is_gift ? (
               <span className="badge badge-info">
@@ -76,7 +76,7 @@ export default function PublicTicketPage() {
           <img
             src={ticket.banner_url}
             alt={ticket.event_title}
-            style={{ width: '100%', maxHeight: 240, objectFit: 'cover', display: 'block' }}
+            className="public-ticket-banner"
           />
         )}
         <div style={{ padding: '1.25rem' }}>
@@ -104,7 +104,7 @@ export default function PublicTicketPage() {
           <div className="grid" style={{ gap: '0.6rem' }}>
             {ticket.sessions.map((s) => (
               <div key={s.id} style={{ padding: '0.75rem', borderRadius: 10, background: 'var(--surface-alt)' }}>
-                <div className="between">
+                <div className="between responsive-stack-xs">
                   <strong>{s.title}</strong>
                   <span className="badge badge-info">{s.room || 'Salle principale'}</span>
                 </div>
