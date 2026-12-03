@@ -1,0 +1,121 @@
+import React, { useEffect, useState } from 'react';
+import { useParams, Link } from 'react-router-dom';
+import { Calendar, Clock, MapPin, ShieldCheck, Gift, User, Download, ArrowLeft } from 'lucide-react';
+import { apiRequest, formatDate } from '../api/client.js';
+import TicketCard from '../components/TicketCard.jsx';
+
+export default function PublicTicketPage() {
+  const { shareToken } = useParams();
+  const [ticket, setTicket] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setLoading(true);
+    setError('');
+    apiRequest(`/api/tickets/share/${encodeURIComponent(shareToken)}`)
+      .then((data) => setTicket(data.ticket))
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
+  }, [shareToken]);
+
+  if (loading) {
+    return <p className="muted">Chargement de votre billet sécurisé...</p>;
+  }
+
+  if (error || !ticket) {
+    return (
+      <div className="card" style={{ maxWidth: 560, margin: '2rem auto', textAlign: 'center' }}>
+        <h1 style={{ marginTop: 0 }}>Billet introuvable</h1>
+        <div className="alert alert-error">{error || 'Ce lien de billet est invalide ou expiré.'}</div>
+        <Link to="/" className="btn btn-primary btn-sm">
+          <ArrowLeft size={15} /> Retour à l’accueil
+        </Link>
+      </div>
+    );
+  }
+
+  const pdfUrl = `/api/tickets/share/${encodeURIComponent(shareToken)}/pdf`;
+
+  return (
+    <div className="grid" style={{ maxWidth: 820, margin: '0 auto', gap: '1.25rem' }}>
+      <div className="card" style={{ padding: '1rem 1.25rem' }}>
+        <div className="between">
+          <div className="row">
+            {ticket.is_gift ? (
+              <span className="badge badge-info">
+                <Gift size={13} /> Offert par {ticket.buyer_name}
+              </span>
+            ) : (
+              <span className="badge badge-info">
+                <User size={13} /> Billet nominatif
+              </span>
+            )}
+            <span className="badge badge-success">
+              <ShieldCheck size={13} /> Accès sécurisé sans compte (lecture seule)
+            </span>
+          </div>
+          {['valid', 'used'].includes(ticket.status) && (
+            <a href={pdfUrl} className="btn btn-primary btn-sm">
+              <Download size={14} /> Télécharger PDF
+            </a>
+          )}
+        </div>
+      </div>
+
+      <TicketCard
+        ticket={ticket}
+        pdfUrl={pdfUrl}
+        showActions={true}
+        showShareTools={false}
+        canTransfer={false}
+      />
+
+      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+        {ticket.banner_url && (
+          <img
+            src={ticket.banner_url}
+            alt={ticket.event_title}
+            style={{ width: '100%', maxHeight: 240, objectFit: 'cover', display: 'block' }}
+          />
+        )}
+        <div style={{ padding: '1.25rem' }}>
+          <div className="row" style={{ marginBottom: '0.5rem' }}>
+            <span className="badge badge-info">{ticket.event_category}</span>
+            <span className="badge badge-neutral">Organisé par {ticket.organizer_name}</span>
+          </div>
+          <h2 style={{ margin: '0 0 0.5rem' }}>Informations sur l’événement</h2>
+          {ticket.event_description && (
+            <p style={{ marginTop: 0, color: 'var(--text-muted)' }}>{ticket.event_description}</p>
+          )}
+          <div className="grid grid-3 muted" style={{ fontSize: '0.88rem' }}>
+            <div className="row"><Calendar size={15} /> Début : {formatDate(ticket.event_start_at)}</div>
+            <div className="row"><Clock size={15} /> Fin : {formatDate(ticket.event_end_at)}</div>
+            <div className="row">
+              <MapPin size={15} /> {ticket.location_name}{ticket.address ? ` (${ticket.address})` : ''}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {ticket.sessions && ticket.sessions.length > 0 && (
+        <div className="card">
+          <h3 style={{ marginTop: 0 }}>Programme de l’événement</h3>
+          <div className="grid" style={{ gap: '0.6rem' }}>
+            {ticket.sessions.map((s) => (
+              <div key={s.id} style={{ padding: '0.75rem', borderRadius: 10, background: 'var(--surface-alt)' }}>
+                <div className="between">
+                  <strong>{s.title}</strong>
+                  <span className="badge badge-info">{s.room || 'Salle principale'}</span>
+                </div>
+                <div className="muted" style={{ fontSize: '0.84rem' }}>
+                  {formatDate(s.start_at)} {s.speaker ? `— ${s.speaker}` : ''}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

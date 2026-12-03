@@ -1,0 +1,20 @@
+# Dépendances
+node_modules/
+**/node_modules/
+
+# Fichiers de configuration secrets
+.env
+.env.*
+!.env.example
+
+# Fichiers générés
+dist/
+build/
+coverage/
+
+# Logs
+*.log
+
+# Système
+.DS_Store
+Thumbs.db

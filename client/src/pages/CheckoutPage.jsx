@@ -1,0 +1,176 @@
+import React, { useEffect, useState } from 'react';
+import { useParams, Link } from 'react-router-dom';
+import { CreditCard, Smartphone, Store, Clock, CheckCircle2 } from 'lucide-react';
+import { apiRequest, formatDate, formatMoney } from '../api/client.js';
+import StatusBadge from '../components/StatusBadge.jsx';
+import TicketCard from '../components/TicketCard.jsx';
+
+export default function CheckoutPage() {
+  const { orderId } = useParams();
+  const [order, setOrder] = useState(null);
+  const [tickets, setTickets] = useState([]);
+  const [method, setMethod] = useState('card');
+  const [secondsLeft, setSecondsLeft] = useState(null);
+  const [error, setError] = useState('');
+  const [paying, setPaying] = useState(false);
+
+  async function loadOrder() {
+    try {
+      const data = await apiRequest(`/api/orders/${orderId}`);
+      setOrder(data.order);
+      setTickets(data.tickets || []);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  useEffect(() => {
+    loadOrder();
+  }, [orderId]);
+
+  useEffect(() => {
+    if (!order?.reserved_until || order.status !== 'reserved') {
+      setSecondsLeft(null);
+      return;
+    }
+    const tick = () => {
+      const diff = Math.max(0, Math.floor((new Date(order.reserved_until) - Date.now()) / 1000));
+      setSecondsLeft(diff);
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [order]);
+
+  async function handlePay(simulateFailure = false) {
+    setError('');
+    setPaying(true);
+    try {
+      await apiRequest(`/api/orders/${orderId}/pay`, {
+        method: 'POST',
+        body: { method, simulateFailure },
+      });
+      await loadOrder();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setPaying(false);
+    }
+  }
+
+  if (!order) {
+    return error ? <div className="alert alert-error">{error}</div> : <p className="muted">Chargement de la commande...</p>;
+  }
+
+  const mins = secondsLeft !== null ? Math.floor(secondsLeft / 60) : 0;
+  const secs = secondsLeft !== null ? String(secondsLeft % 60).padStart(2, '0') : '00';
+
+  return (
+    <div className="grid" style={{ maxWidth: 820, margin: '0 auto', gap: '1.25rem' }}>
+      <div className="card">
+        <div className="between">
+          <div>
+            <span className="muted">Commande {order.order_number}</span>
+            <h1 style={{ margin: '0.25rem 0' }}>{order.event_title}</h1>
+            <p className="muted" style={{ margin: 0 }}>{formatDate(order.event_start_at)} — {order.location_name}</p>
+          </div>
+          <StatusBadge status={order.status} />
+        </div>
+
+        {order.status === 'reserved' && secondsLeft !== null && (
+          <div className="alert alert-info" style={{ marginTop: '1rem', marginBottom: 0 }}>
+            <div className="between">
+              <span className="row"><Clock size={16} /> Places réservées temporairement pendant le paiement :</span>
+              <strong>{mins}:{secs}</strong>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {error && <div className="alert alert-error">{error}</div>}
+
+      {order.status === 'reserved' && (
+        <div className="card">
+          <h2 style={{ marginTop: 0 }}>Paiement sécurisé</h2>
+          <div className="between" style={{ marginBottom: '1rem', padding: '0.75rem', background: 'var(--surface-alt)', borderRadius: 10 }}>
+            <div>
+              <div>Sous-total : {formatMoney(order.subtotal_cents, order.currency)}</div>
+              {order.discount_cents > 0 && (
+                <div style={{ color: 'var(--success)' }}>Réduction promo : -{formatMoney(order.discount_cents, order.currency)}</div>
+              )}
+            </div>
+            <div style={{ textAlign: 'right' }}>
+              <span className="muted">Total à payer</span>
+              <div style={{ fontSize: '1.4rem', fontWeight: 800 }}>{formatMoney(order.total_cents, order.currency)}</div>
+            </div>
+          </div>
+
+          <div className="grid grid-3" style={{ marginBottom: '1rem' }}>
+            <button
+              type="button"
+              className={`btn ${method === 'card' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setMethod('card')}
+            >
+              <CreditCard size={16} /> Carte bancaire
+            </button>
+            <button
+              type="button"
+              className={`btn ${method === 'mobile_money' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setMethod('mobile_money')}
+            >
+              <Smartphone size={16} /> Mobile Money
+            </button>
+            <button
+              type="button"
+              className={`btn ${method === 'onsite' ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => setMethod('onsite')}
+            >
+              <Store size={16} /> Payer sur place
+            </button>
+          </div>
+
+          <div className="row">
+            <button type="button" className="btn btn-success" disabled={paying} onClick={() => handlePay(false)}>
+              <CheckCircle2 size={17} />
+              {paying ? 'Traitement...' : `Confirmer le paiement (${formatMoney(order.total_cents, order.currency)})`}
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" disabled={paying} onClick={() => handlePay(true)}>
+              Simuler un échec paiement
+            </button>
+          </div>
+        </div>
+      )}
+
+      {['paid', 'pending_approval'].includes(order.status) && (
+        <div className="card">
+          <div className="between" style={{ marginBottom: '1rem' }}>
+            <div>
+              <h2 style={{ margin: 0 }}>
+                {order.status === 'paid' ? 'Vos billets QR sont prêts !' : 'Inscription en attente de validation'}
+              </h2>
+              <div className="muted" style={{ fontSize: '0.85rem' }}>
+                Acheteur : <strong>{order.buyer_name}</strong> ({order.buyer_email})
+              </div>
+              {order.receipt_number && (
+                <span className="muted">Reçu n° {order.receipt_number} ({order.payment_reference})</span>
+              )}
+            </div>
+            <Link to="/tickets" className="btn btn-secondary btn-sm">Tous mes billets</Link>
+          </div>
+
+          <div className="grid grid-2">
+            {tickets.map((t) => (
+              <TicketCard
+                key={t.id}
+                ticket={t}
+                eventTitle={order.event_title}
+                eventStartAt={order.event_start_at}
+                locationName={order.location_name}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
