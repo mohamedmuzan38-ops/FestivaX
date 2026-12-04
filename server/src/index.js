@@ -16,7 +16,9 @@ import scanRoutes from './routes/scan.js';
 import dashboardRoutes from './routes/dashboard.js';
 import adminRoutes from './routes/admin.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 
 export async function createApp({ skipSeed = false } = {}) {
   await initSchema();
@@ -30,8 +32,12 @@ export async function createApp({ skipSeed = false } = {}) {
   app.use(express.json({ limit: '20mb' }));
 
   const uploadsDir = path.resolve(__dirname, '..', 'uploads');
-  fs.mkdirSync(uploadsDir, { recursive: true });
-  app.use('/uploads', express.static(uploadsDir));
+  if (!isServerless) {
+    fs.mkdirSync(uploadsDir, { recursive: true });
+  }
+  if (fs.existsSync(uploadsDir)) {
+    app.use('/uploads', express.static(uploadsDir));
+  }
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -54,9 +60,9 @@ export async function createApp({ skipSeed = false } = {}) {
     res.status(404).json({ error: 'Route API introuvable.' });
   });
 
-  // Servir le build frontend en production si disponible
+  // Servir le build frontend en production Node classique (hors Vercel CDN)
   const clientDist = path.resolve(__dirname, '..', '..', 'client', 'dist');
-  if (fs.existsSync(clientDist)) {
+  if (!isServerless && fs.existsSync(clientDist)) {
     app.use(express.static(clientDist));
     app.get(/^(?!\/api).*/, (_req, res) => {
       res.sendFile(path.join(clientDist, 'index.html'));
@@ -67,7 +73,36 @@ export async function createApp({ skipSeed = false } = {}) {
   return app;
 }
 
-if (process.argv[1] && process.argv[1].endsWith('index.js')) {
+let cachedAppPromise = null;
+
+async function getServerlessApp() {
+  if (!cachedAppPromise) {
+    cachedAppPromise = createApp({ skipSeed: true }).catch((err) => {
+      cachedAppPromise = null;
+      throw err;
+    });
+  }
+  return cachedAppPromise;
+}
+
+export default async function handler(req, res) {
+  try {
+    const app = await getServerlessApp();
+    return app(req, res);
+  } catch (err) {
+    console.error('[FestivaX Serverless Init Error]', err);
+    res.statusCode = 500;
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ error: 'Erreur de démarrage du serveur API.' }));
+  }
+}
+
+const isDirectRun =
+  !isServerless &&
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === __filename;
+
+if (isDirectRun) {
   const app = await createApp();
   app.listen(config.port, config.host, () => {
     console.log(`FestivaX API prête sur http://localhost:${config.port} (PostgreSQL Supabase)`);

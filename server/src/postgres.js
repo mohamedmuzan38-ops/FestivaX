@@ -12,16 +12,20 @@ types.setTypeParser(1700, (val) => (val === null ? null : parseFloat(val)));
 types.setTypeParser(1184, (val) => (val === null ? null : new Date(val).toISOString()));
 types.setTypeParser(1114, (val) => (val === null ? null : new Date(val.replace(' ', 'T') + 'Z').toISOString()));
 
+const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+
 if (!config.databaseUrl) {
-  console.warn('[FestivaX] Attention : DATABASE_URL est vide dans server/.env.');
+  console.warn('[FestivaX] Attention : DATABASE_URL est vide. Configurez-la dans server/.env ou dans Vercel Environment Variables.');
 }
 
 export const postgresPool = new Pool({
-  connectionString: config.databaseUrl,
-  ssl: {
-    rejectUnauthorized: false,
-  },
-  max: 10,
+  connectionString: config.databaseUrl || undefined,
+  ssl: config.databaseUrl
+    ? {
+        rejectUnauthorized: false,
+      }
+    : undefined,
+  max: isServerless ? 3 : 10,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 15_000,
 });

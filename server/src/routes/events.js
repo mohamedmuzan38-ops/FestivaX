@@ -47,6 +47,10 @@ router.post('/upload-banner', requireAuth, requireRole('organizer', 'admin'), (r
   if (buffer.length > 10 * 1024 * 1024) {
     return res.status(400).json({ error: 'Image trop volumineuse (maximum 10 Mo).' });
   }
+  const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  if (isServerless) {
+    return res.status(201).json({ banner_url: dataUrl });
+  }
   fs.mkdirSync(uploadsDir, { recursive: true });
   const filename = `banner_${generateId()}.${ext}`;
   fs.writeFileSync(path.join(uploadsDir, filename), buffer);

@@ -92,12 +92,21 @@ export async function initSchema({ force = false } = {}) {
     return;
   }
 
-  const schemaSql = fs.readFileSync(schemaSqlPath, 'utf8');
   const client = await postgresPool.connect();
 
   try {
-    await client.query('BEGIN');
     await applySearchPath(client);
+
+    if (!force) {
+      const existing = await client.query("SELECT to_regclass('users') AS tbl");
+      if (existing.rows[0]?.tbl) {
+        schemaInitializedFor.add(schemaKey);
+        return;
+      }
+    }
+
+    const schemaSql = fs.readFileSync(schemaSqlPath, 'utf8');
+    await client.query('BEGIN');
     await client.query(schemaSql);
 
     const defaults = [
