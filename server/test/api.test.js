@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { getDb, setDbForTest } from '../src/db/database.js';
+import { closeDb, getDb, setTestSchema } from '../src/db/database.js';
 import { createApp } from '../src/index.js';
 import { releaseExpiredReservations } from '../src/services/reservationService.js';
 
 let server;
 let baseUrl;
 let db;
+let testSchema;
 
 async function api(path, { method = 'GET', body, token } = {}) {
   const res = await fetch(`${baseUrl}${path}`, {
@@ -28,9 +29,11 @@ async function api(path, { method = 'GET', body, token } = {}) {
 
 test.before(async () => {
   process.env.NODE_ENV = 'test';
-  db = getDb(':memory:');
-  setDbForTest(db);
-  const app = createApp({ skipSeed: false });
+  testSchema = `festivax_test_${Date.now()}`;
+  await getDb().exec(`CREATE SCHEMA IF NOT EXISTS "${testSchema}"`);
+  setTestSchema(testSchema);
+  db = getDb();
+  const app = await createApp({ skipSeed: false });
   server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
@@ -38,7 +41,17 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  await new Promise((resolve) => server.close(resolve));
+  if (server) {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  try {
+    setTestSchema(null);
+    if (testSchema) {
+      await getDb().exec(`DROP SCHEMA IF EXISTS "${testSchema}" CASCADE`);
+    }
+  } finally {
+    await closeDb();
+  }
 });
 
 test('Auth, RBAC, création événement, réservation groupée, paiement et PDF', async () => {
@@ -257,11 +270,11 @@ test('Expiration réservation 10 min, liste d’attente, dashboard et export CSV
   assert.equal(wl.status, 201);
 
   // Simuler expiration de la réservation
-  db.prepare("UPDATE orders SET reserved_until = '2020-01-01T00:00:00.000Z' WHERE id = ?").run(res1.data.order.id);
-  const released = releaseExpiredReservations(db, eventId);
+  await db.execute("UPDATE orders SET reserved_until = '2020-01-01T00:00:00.000Z' WHERE id = $1", [res1.data.order.id]);
+  const released = await releaseExpiredReservations(db, eventId);
   assert.equal(released, 1);
 
-  const wlRow = db.prepare('SELECT status FROM waitlist WHERE id = ?').get(wl.data.entry.id);
+  const wlRow = await db.queryOne('SELECT status FROM waitlist WHERE id = $1', [wl.data.entry.id]);
   assert.equal(wlRow.status, 'notified');
 
   // La place libérée peut être réservée à nouveau

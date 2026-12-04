@@ -1,46 +1,56 @@
 import { verifyJwt } from '../utils/crypto.js';
 import { getDb } from '../db/database.js';
 
-export function optionalAuth(req, _res, next) {
-  const header = req.headers.authorization || '';
-  if (header.startsWith('Bearer ')) {
-    const token = header.slice(7).trim();
-    const decoded = verifyJwt(token);
-    if (decoded?.sub) {
-      const db = getDb();
-      const user = db
-        .prepare('SELECT id, name, email, phone, role, status, email_verified FROM users WHERE id = ?')
-        .get(decoded.sub);
-      if (user && user.status === 'active') {
-        req.user = user;
+export async function optionalAuth(req, _res, next) {
+  try {
+    const header = req.headers.authorization || '';
+    if (header.startsWith('Bearer ')) {
+      const token = header.slice(7).trim();
+      const decoded = verifyJwt(token);
+      if (decoded?.sub) {
+        const db = getDb();
+        const user = await db.queryOne(
+          'SELECT id, name, email, phone, role, status, email_verified FROM users WHERE id = $1',
+          [decoded.sub]
+        );
+        if (user && user.status === 'active') {
+          req.user = user;
+        }
       }
     }
+    next();
+  } catch (err) {
+    next(err);
   }
-  next();
 }
 
-export function requireAuth(req, res, next) {
-  const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Authentification requise.' });
+export async function requireAuth(req, res, next) {
+  try {
+    const header = req.headers.authorization || '';
+    if (!header.startsWith('Bearer ')) {
+      return res.status(401).json({ error: 'Authentification requise.' });
+    }
+    const token = header.slice(7).trim();
+    const decoded = verifyJwt(token);
+    if (!decoded?.sub) {
+      return res.status(401).json({ error: 'Session expirée ou jeton invalide.' });
+    }
+    const db = getDb();
+    const user = await db.queryOne(
+      'SELECT id, name, email, phone, role, status, email_verified FROM users WHERE id = $1',
+      [decoded.sub]
+    );
+    if (!user) {
+      return res.status(401).json({ error: 'Utilisateur introuvable.' });
+    }
+    if (user.status !== 'active') {
+      return res.status(403).json({ error: 'Compte suspendu.' });
+    }
+    req.user = user;
+    next();
+  } catch (err) {
+    next(err);
   }
-  const token = header.slice(7).trim();
-  const decoded = verifyJwt(token);
-  if (!decoded?.sub) {
-    return res.status(401).json({ error: 'Session expirée ou jeton invalide.' });
-  }
-  const db = getDb();
-  const user = db
-    .prepare('SELECT id, name, email, phone, role, status, email_verified FROM users WHERE id = ?')
-    .get(decoded.sub);
-  if (!user) {
-    return res.status(401).json({ error: 'Utilisateur introuvable.' });
-  }
-  if (user.status !== 'active') {
-    return res.status(403).json({ error: 'Compte suspendu.' });
-  }
-  req.user = user;
-  next();
 }
 
 export function requireRole(...roles) {
@@ -55,19 +65,20 @@ export function requireRole(...roles) {
   };
 }
 
-export function getEventAccess(db, eventId, user) {
+export async function getEventAccess(db, eventId, user) {
   if (!user) return { isOwner: false, isCoOrganizer: false, isScanner: false, isAdmin: false };
   if (user.role === 'admin') {
     return { isOwner: true, isCoOrganizer: true, isScanner: true, isAdmin: true };
   }
-  const event = db.prepare('SELECT id, organizer_id, organization_id FROM events WHERE id = ?').get(eventId);
+  const event = await db.queryOne('SELECT id, organizer_id, organization_id FROM events WHERE id = $1', [eventId]);
   if (!event) return { notFound: true };
   const isOwner = event.organizer_id === user.id;
   let memberRole = null;
   if (event.organization_id) {
-    const member = db
-      .prepare('SELECT role FROM organization_members WHERE organization_id = ? AND user_id = ?')
-      .get(event.organization_id, user.id);
+    const member = await db.queryOne(
+      'SELECT role FROM organization_members WHERE organization_id = $1 AND user_id = $2',
+      [event.organization_id, user.id]
+    );
     memberRole = member?.role || null;
   }
   return {

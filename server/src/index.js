@@ -5,7 +5,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { config } from './config.js';
-import { getDb } from './db/database.js';
+import { initSchema } from './db/database.js';
 import { seedIfEmpty } from './db/seed.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import authRoutes from './routes/auth.js';
@@ -18,10 +18,10 @@ import adminRoutes from './routes/admin.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp({ skipSeed = false } = {}) {
-  const db = getDb();
+export async function createApp({ skipSeed = false } = {}) {
+  await initSchema();
   if (!skipSeed) {
-    seedIfEmpty(db);
+    await seedIfEmpty();
   }
 
   const app = express();
@@ -34,7 +34,12 @@ export function createApp({ skipSeed = false } = {}) {
   app.use('/uploads', express.static(uploadsDir));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'festivax-api', timestamp: new Date().toISOString() });
+    res.json({
+      status: 'ok',
+      service: 'festivax-api',
+      database: 'postgresql',
+      timestamp: new Date().toISOString(),
+    });
   });
 
   app.use('/api/auth', authRoutes);
@@ -63,8 +68,8 @@ export function createApp({ skipSeed = false } = {}) {
 }
 
 if (process.argv[1] && process.argv[1].endsWith('index.js')) {
-  const app = createApp();
+  const app = await createApp();
   app.listen(config.port, config.host, () => {
-    console.log(`FestivaX API prête sur http://localhost:${config.port}`);
+    console.log(`FestivaX API prête sur http://localhost:${config.port} (PostgreSQL Supabase)`);
   });
 }

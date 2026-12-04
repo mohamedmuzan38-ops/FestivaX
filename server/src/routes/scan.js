@@ -5,42 +5,56 @@ import { getEventAccess, requireAuth } from '../middleware/auth.js';
 
 const router = express.Router();
 
-function performAtomicScan(db, { eventId, qrToken, agentId, entryPoint = 'Entrée Principale', offlineSync = false, clientScanId = null, scannedAtOverride = null }) {
+async function performAtomicScan(
+  db,
+  { eventId, qrToken, agentId, entryPoint = 'Entrée Principale', offlineSync = false, clientScanId = null, scannedAtOverride = null }
+) {
   const nowIso = scannedAtOverride || new Date().toISOString();
+  const offlineFlag = offlineSync ? 1 : 0;
 
-  return withTransaction(db, () => {
+  return withTransaction(db, async (tx) => {
     const verified = verifyQrToken(qrToken);
     if (!verified.validSignature) {
-      db.prepare(`
-        INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
-        VALUES (?, NULL, ?, ?, ?, 'invalid', ?, ?, ?)
-      `).run(generateId('scn'), eventId, agentId, entryPoint, offlineSync ? 1 : 0, clientScanId, nowIso);
+      await tx.execute(
+        `
+          INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
+          VALUES ($1, NULL, $2, $3, $4, 'invalid', $5, $6, $7)
+        `,
+        [generateId('scn'), eventId, agentId, entryPoint, offlineFlag, clientScanId, nowIso]
+      );
       return { result: 'invalid', message: 'QR code invalide ou signature incorrecte.' };
     }
 
-    const ticket = db
-      .prepare(`
+    const ticket = await tx.queryOne(
+      `
         SELECT t.*, tt.name AS ticket_type_name, e.title AS event_title
         FROM tickets t
         JOIN ticket_types tt ON tt.id = t.ticket_type_id
         JOIN events e ON e.id = t.event_id
-        WHERE t.id = ? AND t.qr_token = ?
-      `)
-      .get(verified.ticketId, qrToken.trim());
+        WHERE t.id = $1 AND t.qr_token = $2
+      `,
+      [verified.ticketId, qrToken.trim()]
+    );
 
     if (!ticket) {
-      db.prepare(`
-        INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
-        VALUES (?, NULL, ?, ?, ?, 'invalid', ?, ?, ?)
-      `).run(generateId('scn'), eventId, agentId, entryPoint, offlineSync ? 1 : 0, clientScanId, nowIso);
+      await tx.execute(
+        `
+          INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
+          VALUES ($1, NULL, $2, $3, $4, 'invalid', $5, $6, $7)
+        `,
+        [generateId('scn'), eventId, agentId, entryPoint, offlineFlag, clientScanId, nowIso]
+      );
       return { result: 'invalid', message: 'Billet introuvable ou jeton révoqué (transféré).' };
     }
 
     if (ticket.event_id !== eventId) {
-      db.prepare(`
-        INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
-        VALUES (?, ?, ?, ?, ?, 'wrong_event', ?, ?, ?)
-      `).run(generateId('scn'), ticket.id, eventId, agentId, entryPoint, offlineSync ? 1 : 0, clientScanId, nowIso);
+      await tx.execute(
+        `
+          INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
+          VALUES ($1, $2, $3, $4, $5, 'wrong_event', $6, $7, $8)
+        `,
+        [generateId('scn'), ticket.id, eventId, agentId, entryPoint, offlineFlag, clientScanId, nowIso]
+      );
       return {
         result: 'wrong_event',
         message: `Mauvais événement : ce billet est pour "${ticket.event_title}".`,
@@ -49,10 +63,13 @@ function performAtomicScan(db, { eventId, qrToken, agentId, entryPoint = 'Entré
     }
 
     if (['cancelled', 'invalidated', 'refunded'].includes(ticket.status)) {
-      db.prepare(`
-        INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
-        VALUES (?, ?, ?, ?, ?, 'cancelled', ?, ?, ?)
-      `).run(generateId('scn'), ticket.id, eventId, agentId, entryPoint, offlineSync ? 1 : 0, clientScanId, nowIso);
+      await tx.execute(
+        `
+          INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
+          VALUES ($1, $2, $3, $4, $5, 'cancelled', $6, $7, $8)
+        `,
+        [generateId('scn'), ticket.id, eventId, agentId, entryPoint, offlineFlag, clientScanId, nowIso]
+      );
       return {
         result: 'cancelled',
         message: `Billet ${ticket.status === 'refunded' ? 'remboursé' : 'annulé / invalidé'}. Entrée refusée.`,
@@ -61,10 +78,13 @@ function performAtomicScan(db, { eventId, qrToken, agentId, entryPoint = 'Entré
     }
 
     if (ticket.status === 'pending' || ticket.status === 'reserved') {
-      db.prepare(`
-        INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
-        VALUES (?, ?, ?, ?, ?, 'invalid', ?, ?, ?)
-      `).run(generateId('scn'), ticket.id, eventId, agentId, entryPoint, offlineSync ? 1 : 0, clientScanId, nowIso);
+      await tx.execute(
+        `
+          INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
+          VALUES ($1, $2, $3, $4, $5, 'invalid', $6, $7, $8)
+        `,
+        [generateId('scn'), ticket.id, eventId, agentId, entryPoint, offlineFlag, clientScanId, nowIso]
+      );
       return {
         result: 'invalid',
         message: 'Billet non activé (paiement ou validation en attente).',
@@ -73,10 +93,13 @@ function performAtomicScan(db, { eventId, qrToken, agentId, entryPoint = 'Entré
     }
 
     if (ticket.status === 'used') {
-      db.prepare(`
-        INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
-        VALUES (?, ?, ?, ?, ?, 'already_used', ?, ?, ?)
-      `).run(generateId('scn'), ticket.id, eventId, agentId, entryPoint, offlineSync ? 1 : 0, clientScanId, nowIso);
+      await tx.execute(
+        `
+          INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
+          VALUES ($1, $2, $3, $4, $5, 'already_used', $6, $7, $8)
+        `,
+        [generateId('scn'), ticket.id, eventId, agentId, entryPoint, offlineFlag, clientScanId, nowIso]
+      );
       return {
         result: 'already_used',
         message: `Déjà scanné le ${new Date(ticket.scanned_at).toLocaleString('fr-FR')} (${ticket.entry_point || 'Entrée'}).`,
@@ -85,19 +108,23 @@ function performAtomicScan(db, { eventId, qrToken, agentId, entryPoint = 'Entré
     }
 
     // Verrouillage atomique : un seul scan concurrent peut passer status='valid' -> 'used'
-    const updateInfo = db
-      .prepare(`
+    const updateInfo = await tx.execute(
+      `
         UPDATE tickets
-        SET status = 'used', scanned_at = ?, scanned_by = ?, entry_point = ?
-        WHERE id = ? AND status = 'valid'
-      `)
-      .run(nowIso, agentId, entryPoint, ticket.id);
+        SET status = 'used', scanned_at = $1, scanned_by = $2, entry_point = $3
+        WHERE id = $4 AND status = 'valid'
+      `,
+      [nowIso, agentId, entryPoint, ticket.id]
+    );
 
-    if (updateInfo.changes !== 1) {
-      db.prepare(`
-        INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
-        VALUES (?, ?, ?, ?, ?, 'already_used', ?, ?, ?)
-      `).run(generateId('scn'), ticket.id, eventId, agentId, entryPoint, offlineSync ? 1 : 0, clientScanId, nowIso);
+    if (updateInfo.rowCount !== 1) {
+      await tx.execute(
+        `
+          INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
+          VALUES ($1, $2, $3, $4, $5, 'already_used', $6, $7, $8)
+        `,
+        [generateId('scn'), ticket.id, eventId, agentId, entryPoint, offlineFlag, clientScanId, nowIso]
+      );
       return {
         result: 'already_used',
         message: 'Conflit détecté : ticket déjà validé.',
@@ -105,20 +132,24 @@ function performAtomicScan(db, { eventId, qrToken, agentId, entryPoint = 'Entré
       };
     }
 
-    db.prepare(`
-      INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
-      VALUES (?, ?, ?, ?, ?, 'valid', ?, ?, ?)
-    `).run(generateId('scn'), ticket.id, eventId, agentId, entryPoint, offlineSync ? 1 : 0, clientScanId, nowIso);
+    await tx.execute(
+      `
+        INSERT INTO scans (id, ticket_id, event_id, agent_id, entry_point, result, offline_sync, client_scan_id, scanned_at)
+        VALUES ($1, $2, $3, $4, $5, 'valid', $6, $7, $8)
+      `,
+      [generateId('scn'), ticket.id, eventId, agentId, entryPoint, offlineFlag, clientScanId, nowIso]
+    );
 
-    const updatedTicket = db
-      .prepare(`
+    const updatedTicket = await tx.queryOne(
+      `
         SELECT t.*, tt.name AS ticket_type_name, e.title AS event_title
         FROM tickets t
         JOIN ticket_types tt ON tt.id = t.ticket_type_id
         JOIN events e ON e.id = t.event_id
-        WHERE t.id = ?
-      `)
-      .get(ticket.id);
+        WHERE t.id = $1
+      `,
+      [ticket.id]
+    );
 
     return {
       result: 'valid',
@@ -128,17 +159,17 @@ function performAtomicScan(db, { eventId, qrToken, agentId, entryPoint = 'Entré
   });
 }
 
-router.post('/', requireAuth, (req, res) => {
+router.post('/', requireAuth, async (req, res) => {
   const { eventId, qrToken, entryPoint = 'Entrée Principale' } = req.body || {};
   if (!eventId || !qrToken) {
     return res.status(400).json({ error: 'eventId et qrToken requis.' });
   }
   const db = getDb();
-  const access = getEventAccess(db, eventId, req.user);
+  const access = await getEventAccess(db, eventId, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isScanner) return res.status(403).json({ error: 'Vous n’êtes pas habilité à scanner pour cet événement.' });
 
-  const outcome = performAtomicScan(db, {
+  const outcome = await performAtomicScan(db, {
     eventId,
     qrToken,
     agentId: req.user.id,
@@ -147,9 +178,9 @@ router.post('/', requireAuth, (req, res) => {
   res.json(outcome);
 });
 
-router.get('/events/:eventId/search', requireAuth, (req, res) => {
+router.get('/events/:eventId/search', requireAuth, async (req, res) => {
   const db = getDb();
-  const access = getEventAccess(db, req.params.eventId, req.user);
+  const access = await getEventAccess(db, req.params.eventId, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isScanner) return res.status(403).json({ error: 'Accès refusé.' });
 
@@ -159,32 +190,35 @@ router.get('/events/:eventId/search', requireAuth, (req, res) => {
       t.status, t.scanned_at, t.entry_point, t.qr_token, tt.name AS ticket_type_name
     FROM tickets t
     JOIN ticket_types tt ON tt.id = t.ticket_type_id
-    WHERE t.event_id = ?
+    WHERE t.event_id = $1
   `;
   const params = [req.params.eventId];
   if (q) {
-    sql += ' AND (LOWER(t.attendee_name) LIKE ? OR LOWER(t.attendee_email) LIKE ? OR LOWER(t.ticket_number) LIKE ?)';
-    const pat = `%${q}%`;
-    params.push(pat, pat, pat);
+    sql += ' AND (LOWER(t.attendee_name) LIKE $2 OR LOWER(t.attendee_email) LIKE $2 OR LOWER(t.ticket_number) LIKE $2)';
+    params.push(`%${q}%`);
   }
   sql += ' ORDER BY t.attendee_name ASC LIMIT 50';
 
-  res.json({ tickets: db.prepare(sql).all(...params) });
+  const tickets = await db.queryAll(sql, params);
+  res.json({ tickets });
 });
 
-router.post('/events/:eventId/manual-checkin', requireAuth, (req, res) => {
+router.post('/events/:eventId/manual-checkin', requireAuth, async (req, res) => {
   const { ticketId, entryPoint = 'Check-in Manuel' } = req.body || {};
   if (!ticketId) return res.status(400).json({ error: 'ticketId requis.' });
 
   const db = getDb();
-  const access = getEventAccess(db, req.params.eventId, req.user);
+  const access = await getEventAccess(db, req.params.eventId, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isScanner) return res.status(403).json({ error: 'Accès refusé.' });
 
-  const ticket = db.prepare('SELECT qr_token FROM tickets WHERE id = ? AND event_id = ?').get(ticketId, req.params.eventId);
+  const ticket = await db.queryOne(
+    'SELECT qr_token FROM tickets WHERE id = $1 AND event_id = $2',
+    [ticketId, req.params.eventId]
+  );
   if (!ticket) return res.status(404).json({ error: 'Billet introuvable pour cet événement.' });
 
-  const outcome = performAtomicScan(db, {
+  const outcome = await performAtomicScan(db, {
     eventId: req.params.eventId,
     qrToken: ticket.qr_token,
     agentId: req.user.id,
@@ -193,22 +227,26 @@ router.post('/events/:eventId/manual-checkin', requireAuth, (req, res) => {
   res.json(outcome);
 });
 
-router.get('/events/:eventId/offline-bundle', requireAuth, (req, res) => {
+router.get('/events/:eventId/offline-bundle', requireAuth, async (req, res) => {
   const db = getDb();
-  const access = getEventAccess(db, req.params.eventId, req.user);
+  const access = await getEventAccess(db, req.params.eventId, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isScanner) return res.status(403).json({ error: 'Accès refusé.' });
 
-  const event = db.prepare('SELECT id, title, start_at, location_name FROM events WHERE id = ?').get(req.params.eventId);
-  const tickets = db
-    .prepare(`
+  const event = await db.queryOne(
+    'SELECT id, title, start_at, location_name FROM events WHERE id = $1',
+    [req.params.eventId]
+  );
+  const tickets = await db.queryAll(
+    `
       SELECT t.id, t.ticket_number, t.qr_token, t.attendee_name, t.attendee_email,
         t.status, t.scanned_at, t.entry_point, tt.name AS ticket_type_name
       FROM tickets t
       JOIN ticket_types tt ON tt.id = t.ticket_type_id
-      WHERE t.event_id = ? AND t.status IN ('valid', 'used', 'cancelled', 'invalidated', 'refunded')
-    `)
-    .all(req.params.eventId);
+      WHERE t.event_id = $1 AND t.status IN ('valid', 'used', 'cancelled', 'invalidated', 'refunded')
+    `,
+    [req.params.eventId]
+  );
 
   res.json({
     downloadedAt: new Date().toISOString(),
@@ -217,10 +255,10 @@ router.get('/events/:eventId/offline-bundle', requireAuth, (req, res) => {
   });
 });
 
-router.post('/events/:eventId/offline-sync', requireAuth, (req, res) => {
+router.post('/events/:eventId/offline-sync', requireAuth, async (req, res) => {
   const { scans = [] } = req.body || {};
   const db = getDb();
-  const access = getEventAccess(db, req.params.eventId, req.user);
+  const access = await getEventAccess(db, req.params.eventId, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isScanner) return res.status(403).json({ error: 'Accès refusé.' });
 
@@ -229,10 +267,10 @@ router.post('/events/:eventId/offline-sync', requireAuth, (req, res) => {
 
   for (const item of scans) {
     if (item.clientScanId) {
-      const dup = db.prepare('SELECT id FROM scans WHERE client_scan_id = ?').get(item.clientScanId);
+      const dup = await db.queryOne('SELECT id FROM scans WHERE client_scan_id = $1', [item.clientScanId]);
       if (dup) continue;
     }
-    const outcome = performAtomicScan(db, {
+    const outcome = await performAtomicScan(db, {
       eventId: req.params.eventId,
       qrToken: item.qrToken,
       agentId: req.user.id,

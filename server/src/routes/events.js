@@ -86,26 +86,28 @@ function parsePerks(perksJson) {
   }
 }
 
-function enrichEvent(db, event, includeHidden = false) {
+async function enrichEvent(db, event, includeHidden = false) {
   if (!event) return null;
-  const ticketTypes = db
-    .prepare('SELECT * FROM ticket_types WHERE event_id = ? ORDER BY price_cents ASC')
-    .all(event.id)
-    .map((tt) => ({
-      ...tt,
-      tier: normalizeTicketTier(tt.tier, tt.name, tt.category),
-      perks: parsePerks(tt.perks_json),
-      available: Math.max(0, tt.quantity_total - tt.quantity_sold - tt.quantity_reserved),
-    }));
+  const rawTicketTypes = await db.queryAll(
+    'SELECT * FROM ticket_types WHERE event_id = $1 ORDER BY price_cents ASC',
+    [event.id]
+  );
+  const ticketTypes = rawTicketTypes.map((tt) => ({
+    ...tt,
+    tier: normalizeTicketTier(tt.tier, tt.name, tt.category),
+    perks: parsePerks(tt.perks_json),
+    available: Math.max(0, tt.quantity_total - tt.quantity_sold - tt.quantity_reserved),
+  }));
 
-  const sessions = db
-    .prepare('SELECT * FROM event_sessions WHERE event_id = ? ORDER BY start_at ASC')
-    .all(event.id);
+  const sessions = await db.queryAll(
+    'SELECT * FROM event_sessions WHERE event_id = $1 ORDER BY start_at ASC',
+    [event.id]
+  );
 
   const usedCapacity = ticketTypes.reduce((acc, t) => acc + t.quantity_sold + t.quantity_reserved, 0);
   const remainingCapacity = Math.max(0, event.max_capacity - usedCapacity);
 
-  const organizer = db.prepare('SELECT id, name, email FROM users WHERE id = ?').get(event.organizer_id);
+  const organizer = await db.queryOne('SELECT id, name, email FROM users WHERE id = $1', [event.organizer_id]);
 
   const result = {
     ...event,
@@ -124,46 +126,52 @@ function enrichEvent(db, event, includeHidden = false) {
   return result;
 }
 
-router.get('/', optionalAuth, (req, res) => {
+router.get('/', optionalAuth, async (req, res) => {
   const db = getDb();
-  releaseExpiredReservations(db);
+  await releaseExpiredReservations(db);
 
   const { q = '', category = '', location = '', priceType = '', dateFrom = '', dateTo = '' } = req.query;
   let sql = `
     SELECT e.*, u.name AS organizer_name,
-      (SELECT MIN(price_cents) FROM ticket_types tt WHERE tt.event_id = e.id) AS min_price_cents,
-      (SELECT COALESCE(SUM(quantity_sold + quantity_reserved), 0) FROM ticket_types tt WHERE tt.event_id = e.id) AS used_capacity
+      (SELECT MIN(price_cents)::int FROM ticket_types tt WHERE tt.event_id = e.id) AS min_price_cents,
+      (SELECT COALESCE(SUM(quantity_sold + quantity_reserved), 0)::int FROM ticket_types tt WHERE tt.event_id = e.id) AS used_capacity
     FROM events e
     JOIN users u ON u.id = e.organizer_id
     WHERE e.status = 'published' AND e.visibility = 'public'
   `;
   const params = [];
+  let idx = 1;
 
   if (q) {
-    sql += ' AND (LOWER(e.title) LIKE ? OR LOWER(e.description) LIKE ? OR LOWER(e.location_name) LIKE ?)';
+    const p1 = idx++;
+    const p2 = idx++;
+    const p3 = idx++;
+    sql += ` AND (LOWER(e.title) LIKE $${p1} OR LOWER(e.description) LIKE $${p2} OR LOWER(e.location_name) LIKE $${p3})`;
     const pattern = `%${String(q).toLowerCase()}%`;
     params.push(pattern, pattern, pattern);
   }
   if (category) {
-    sql += ' AND e.category = ?';
+    sql += ` AND e.category = $${idx++}`;
     params.push(category);
   }
   if (location) {
-    sql += ' AND (LOWER(e.location_name) LIKE ? OR LOWER(e.address) LIKE ?)';
+    const p1 = idx++;
+    const p2 = idx++;
+    sql += ` AND (LOWER(e.location_name) LIKE $${p1} OR LOWER(e.address) LIKE $${p2})`;
     const locPat = `%${String(location).toLowerCase()}%`;
     params.push(locPat, locPat);
   }
   if (dateFrom) {
-    sql += ' AND e.start_at >= ?';
+    sql += ` AND e.start_at >= $${idx++}`;
     params.push(dateFrom);
   }
   if (dateTo) {
-    sql += ' AND e.start_at <= ?';
+    sql += ` AND e.start_at <= $${idx++}`;
     params.push(dateTo);
   }
 
   sql += ' ORDER BY e.start_at ASC';
-  let events = db.prepare(sql).all(...params);
+  let events = await db.queryAll(sql, params);
 
   if (priceType === 'free') {
     events = events.filter((e) => (e.min_price_cents ?? 0) === 0);
@@ -180,32 +188,34 @@ router.get('/', optionalAuth, (req, res) => {
   });
 });
 
-router.get('/mine', requireAuth, (req, res) => {
+router.get('/mine', requireAuth, async (req, res) => {
   const db = getDb();
-  releaseExpiredReservations(db);
+  await releaseExpiredReservations(db);
   let events;
   if (req.user.role === 'admin') {
-    events = db.prepare('SELECT * FROM events ORDER BY created_at DESC').all();
+    events = await db.queryAll('SELECT * FROM events ORDER BY created_at DESC');
   } else {
-    events = db
-      .prepare(`
+    events = await db.queryAll(
+      `
         SELECT DISTINCT e.* FROM events e
-        LEFT JOIN organization_members om ON om.organization_id = e.organization_id AND om.user_id = ?
-        WHERE e.organizer_id = ? OR om.user_id = ?
+        LEFT JOIN organization_members om ON om.organization_id = e.organization_id AND om.user_id = $1
+        WHERE e.organizer_id = $1 OR om.user_id = $1
         ORDER BY e.created_at DESC
-      `)
-      .all(req.user.id, req.user.id, req.user.id);
+      `,
+      [req.user.id]
+    );
   }
-  res.json({ events: events.map((e) => enrichEvent(db, e, true)) });
+  const enriched = await Promise.all(events.map((e) => enrichEvent(db, e, true)));
+  res.json({ events: enriched });
 });
 
-router.get('/:id', optionalAuth, (req, res) => {
+router.get('/:id', optionalAuth, async (req, res) => {
   const db = getDb();
-  releaseExpiredReservations(db, req.params.id);
-  const event = db.prepare('SELECT * FROM events WHERE id = ?').get(req.params.id);
+  await releaseExpiredReservations(db, req.params.id);
+  const event = await db.queryOne('SELECT * FROM events WHERE id = $1', [req.params.id]);
   if (!event) return res.status(404).json({ error: 'Événement introuvable.' });
 
-  const access = getEventAccess(db, event.id, req.user);
+  const access = await getEventAccess(db, event.id, req.user);
   const isStaff = access.isCoOrganizer || access.isScanner || access.isAdmin;
 
   if (!isStaff && event.status !== 'published') {
@@ -224,23 +234,22 @@ router.get('/:id', optionalAuth, (req, res) => {
     }
   }
 
-  res.json({ event: enrichEvent(db, event, isStaff) });
+  res.json({ event: await enrichEvent(db, event, isStaff) });
 });
 
-router.post('/', requireAuth, requireRole('organizer', 'admin'), (req, res) => {
+router.post('/', requireAuth, requireRole('organizer', 'admin'), async (req, res) => {
   const db = getDb();
   const body = req.body || {};
   if (!body.title || !body.start_at || !body.end_at || !body.location_name) {
     return res.status(400).json({ error: 'Titre, dates et lieu sont obligatoires.' });
   }
 
-  let org = db.prepare('SELECT id FROM organizations WHERE owner_id = ?').get(req.user.id);
+  let org = await db.queryOne('SELECT id FROM organizations WHERE owner_id = $1', [req.user.id]);
   if (!org) {
     const orgId = generateId('org');
-    db.prepare('INSERT INTO organizations (id, name, owner_id) VALUES (?, ?, ?)').run(
-      orgId,
-      `Organisation de ${req.user.name}`,
-      req.user.id
+    await db.execute(
+      'INSERT INTO organizations (id, name, owner_id) VALUES ($1, $2, $3)',
+      [orgId, `Organisation de ${req.user.name}`, req.user.id]
     );
     org = { id: orgId };
   }
@@ -252,79 +261,88 @@ router.post('/', requireAuth, requireRole('organizer', 'admin'), (req, res) => {
     : [{ name: 'Standard', category: 'free', price_cents: 0, quantity_total: Number(body.max_capacity || 100) }];
   const syncedMaxCapacity = ticketTypes.reduce((sum, tt) => sum + Math.max(1, Number(tt.quantity_total || 50)), 0);
 
-  withTransaction(db, () => {
-    db.prepare(`
-      INSERT INTO events (
-        id, organization_id, organizer_id, title, description, category,
-        start_at, end_at, location_name, address, banner_url, contact_email, contact_phone,
-        max_capacity, registration_deadline, status, visibility, private_code, allowed_emails_json,
-        require_manual_approval, refund_policy, custom_fields_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(
-      eventId,
-      org.id,
-      req.user.id,
-      String(body.title).trim(),
-      body.description || '',
-      body.category || 'Conférence',
-      body.start_at,
-      body.end_at,
-      String(body.location_name).trim(),
-      body.address || '',
-      body.banner_url || '',
-      body.contact_email || req.user.email,
-      body.contact_phone || req.user.phone || '',
-      syncedMaxCapacity,
-      body.registration_deadline || null,
-      status,
-      body.visibility || 'public',
-      body.private_code || null,
-      JSON.stringify(body.allowed_emails || []),
-      body.require_manual_approval ? 1 : 0,
-      body.refund_policy || "Remboursement intégral jusqu'à 48h avant l'événement.",
-      JSON.stringify(body.custom_fields || [])
+  await withTransaction(db, async (tx) => {
+    await tx.execute(
+      `
+        INSERT INTO events (
+          id, organization_id, organizer_id, title, description, category,
+          start_at, end_at, location_name, address, banner_url, contact_email, contact_phone,
+          max_capacity, registration_deadline, status, visibility, private_code, allowed_emails_json,
+          require_manual_approval, refund_policy, custom_fields_json
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+      `,
+      [
+        eventId,
+        org.id,
+        req.user.id,
+        String(body.title).trim(),
+        body.description || '',
+        body.category || 'Conférence',
+        body.start_at,
+        body.end_at,
+        String(body.location_name).trim(),
+        body.address || '',
+        body.banner_url || '',
+        body.contact_email || req.user.email,
+        body.contact_phone || req.user.phone || '',
+        syncedMaxCapacity,
+        body.registration_deadline || null,
+        status,
+        body.visibility || 'public',
+        body.private_code || null,
+        JSON.stringify(body.allowed_emails || []),
+        body.require_manual_approval ? 1 : 0,
+        body.refund_policy || "Remboursement intégral jusqu'à 48h avant l'événement.",
+        JSON.stringify(body.custom_fields || []),
+      ]
     );
 
     for (const tt of ticketTypes) {
       const normalizedTier = normalizeTicketTier(tt.tier, tt.name, tt.category);
-      db.prepare(`
-        INSERT INTO ticket_types (id, event_id, name, category, tier, description, perks_json, price_cents, quantity_total, sale_start_at, sale_end_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        generateId('tt'),
-        eventId,
-        String(tt.name || 'Standard').trim(),
-        tt.category || (Number(tt.price_cents || 0) > 0 ? 'paid' : 'free'),
-        normalizedTier,
-        tt.description || '',
-        serializePerks(tt.perks ?? tt.perks_json),
-        Number(tt.price_cents || 0),
-        Math.max(1, Number(tt.quantity_total || 50)),
-        tt.sale_start_at || null,
-        tt.sale_end_at || null
+      await tx.execute(
+        `
+          INSERT INTO ticket_types (id, event_id, name, category, tier, description, perks_json, price_cents, quantity_total, sale_start_at, sale_end_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        `,
+        [
+          generateId('tt'),
+          eventId,
+          String(tt.name || 'Standard').trim(),
+          tt.category || (Number(tt.price_cents || 0) > 0 ? 'paid' : 'free'),
+          normalizedTier,
+          tt.description || '',
+          serializePerks(tt.perks ?? tt.perks_json),
+          Number(tt.price_cents || 0),
+          Math.max(1, Number(tt.quantity_total || 50)),
+          tt.sale_start_at || null,
+          tt.sale_end_at || null,
+        ]
       );
     }
 
     if (Array.isArray(body.sessions)) {
       for (const s of body.sessions) {
         if (!s.title) continue;
-        db.prepare(`
-          INSERT INTO event_sessions (id, event_id, title, speaker, description, start_at, end_at, room)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          generateId('ses'),
-          eventId,
-          s.title,
-          s.speaker || '',
-          s.description || '',
-          s.start_at || body.start_at,
-          s.end_at || body.end_at,
-          s.room || ''
+        await tx.execute(
+          `
+            INSERT INTO event_sessions (id, event_id, title, speaker, description, start_at, end_at, room)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          `,
+          [
+            generateId('ses'),
+            eventId,
+            s.title,
+            s.speaker || '',
+            s.description || '',
+            s.start_at || body.start_at,
+            s.end_at || body.end_at,
+            s.room || '',
+          ]
         );
       }
     }
 
-    logAudit(db, {
+    await logAudit(tx, {
       actorId: req.user.id,
       actorEmail: req.user.email,
       action: 'EVENT_CREATED',
@@ -335,153 +353,174 @@ router.post('/', requireAuth, requireRole('organizer', 'admin'), (req, res) => {
     });
   });
 
-  const created = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
-  res.status(201).json({ event: enrichEvent(db, created, true) });
+  const created = await db.queryOne('SELECT * FROM events WHERE id = $1', [eventId]);
+  res.status(201).json({ event: await enrichEvent(db, created, true) });
 });
 
-router.patch('/:id', requireAuth, (req, res) => {
+router.patch('/:id', requireAuth, async (req, res) => {
   const db = getDb();
-  const access = getEventAccess(db, req.params.id, req.user);
+  const access = await getEventAccess(db, req.params.id, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isCoOrganizer) return res.status(403).json({ error: 'Accès refusé.' });
 
   const body = req.body || {};
-  const current = db.prepare('SELECT * FROM events WHERE id = ?').get(req.params.id);
+  const current = await db.queryOne('SELECT * FROM events WHERE id = $1', [req.params.id]);
 
-  db.prepare(`
-    UPDATE events SET
-      title = ?, description = ?, category = ?, start_at = ?, end_at = ?,
-      location_name = ?, address = ?, banner_url = ?, contact_email = ?, contact_phone = ?,
-      max_capacity = ?, registration_deadline = ?, visibility = ?, private_code = ?,
-      allowed_emails_json = ?, require_manual_approval = ?, refund_policy = ?,
-      custom_fields_json = ?, updated_at = datetime('now')
-    WHERE id = ?
-  `).run(
-    body.title ?? current.title,
-    body.description ?? current.description,
-    body.category ?? current.category,
-    body.start_at ?? current.start_at,
-    body.end_at ?? current.end_at,
-    body.location_name ?? current.location_name,
-    body.address ?? current.address,
-    body.banner_url ?? current.banner_url,
-    body.contact_email ?? current.contact_email,
-    body.contact_phone ?? current.contact_phone,
-    body.max_capacity !== undefined ? Number(body.max_capacity) : current.max_capacity,
-    body.registration_deadline !== undefined ? body.registration_deadline : current.registration_deadline,
-    body.visibility ?? current.visibility,
-    body.private_code !== undefined ? body.private_code : current.private_code,
-    body.allowed_emails ? JSON.stringify(body.allowed_emails) : current.allowed_emails_json,
-    body.require_manual_approval !== undefined ? (body.require_manual_approval ? 1 : 0) : current.require_manual_approval,
-    body.refund_policy ?? current.refund_policy,
-    body.custom_fields ? JSON.stringify(body.custom_fields) : current.custom_fields_json,
-    req.params.id
+  await db.execute(
+    `
+      UPDATE events SET
+        title = $1, description = $2, category = $3, start_at = $4, end_at = $5,
+        location_name = $6, address = $7, banner_url = $8, contact_email = $9, contact_phone = $10,
+        max_capacity = $11, registration_deadline = $12, visibility = $13, private_code = $14,
+        allowed_emails_json = $15, require_manual_approval = $16, refund_policy = $17,
+        custom_fields_json = $18, updated_at = NOW()
+      WHERE id = $19
+    `,
+    [
+      body.title ?? current.title,
+      body.description ?? current.description,
+      body.category ?? current.category,
+      body.start_at ?? current.start_at,
+      body.end_at ?? current.end_at,
+      body.location_name ?? current.location_name,
+      body.address ?? current.address,
+      body.banner_url ?? current.banner_url,
+      body.contact_email ?? current.contact_email,
+      body.contact_phone ?? current.contact_phone,
+      body.max_capacity !== undefined ? Number(body.max_capacity) : current.max_capacity,
+      body.registration_deadline !== undefined ? body.registration_deadline : current.registration_deadline,
+      body.visibility ?? current.visibility,
+      body.private_code !== undefined ? body.private_code : current.private_code,
+      body.allowed_emails ? JSON.stringify(body.allowed_emails) : current.allowed_emails_json,
+      body.require_manual_approval !== undefined ? (body.require_manual_approval ? 1 : 0) : current.require_manual_approval,
+      body.refund_policy ?? current.refund_policy,
+      body.custom_fields ? JSON.stringify(body.custom_fields) : current.custom_fields_json,
+      req.params.id,
+    ]
   );
 
-  const updated = db.prepare('SELECT * FROM events WHERE id = ?').get(req.params.id);
-  res.json({ event: enrichEvent(db, updated, true) });
+  const updated = await db.queryOne('SELECT * FROM events WHERE id = $1', [req.params.id]);
+  res.json({ event: await enrichEvent(db, updated, true) });
 });
 
-router.post('/:id/duplicate', requireAuth, (req, res) => {
+router.post('/:id/duplicate', requireAuth, async (req, res) => {
   const db = getDb();
-  const access = getEventAccess(db, req.params.id, req.user);
+  const access = await getEventAccess(db, req.params.id, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isCoOrganizer) return res.status(403).json({ error: 'Accès refusé.' });
 
-  const source = db.prepare('SELECT * FROM events WHERE id = ?').get(req.params.id);
+  const source = await db.queryOne('SELECT * FROM events WHERE id = $1', [req.params.id]);
   const newId = generateId('evt');
 
-  withTransaction(db, () => {
-    db.prepare(`
-      INSERT INTO events (
-        id, organization_id, organizer_id, title, description, category,
-        start_at, end_at, location_name, address, banner_url, contact_email, contact_phone,
-        max_capacity, registration_deadline, status, visibility, private_code, allowed_emails_json,
-        require_manual_approval, refund_policy, custom_fields_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?, ?)
-    `).run(
-      newId,
-      source.organization_id,
-      req.user.id,
-      `${source.title} (Copie)`,
-      source.description,
-      source.category,
-      source.start_at,
-      source.end_at,
-      source.location_name,
-      source.address,
-      source.banner_url,
-      source.contact_email,
-      source.contact_phone,
-      source.max_capacity,
-      source.registration_deadline,
-      source.visibility,
-      source.private_code,
-      source.allowed_emails_json,
-      source.require_manual_approval,
-      source.refund_policy,
-      source.custom_fields_json
+  await withTransaction(db, async (tx) => {
+    await tx.execute(
+      `
+        INSERT INTO events (
+          id, organization_id, organizer_id, title, description, category,
+          start_at, end_at, location_name, address, banner_url, contact_email, contact_phone,
+          max_capacity, registration_deadline, status, visibility, private_code, allowed_emails_json,
+          require_manual_approval, refund_policy, custom_fields_json
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, 'draft', $16, $17, $18, $19, $20, $21)
+      `,
+      [
+        newId,
+        source.organization_id,
+        req.user.id,
+        `${source.title} (Copie)`,
+        source.description,
+        source.category,
+        source.start_at,
+        source.end_at,
+        source.location_name,
+        source.address,
+        source.banner_url,
+        source.contact_email,
+        source.contact_phone,
+        source.max_capacity,
+        source.registration_deadline,
+        source.visibility,
+        source.private_code,
+        source.allowed_emails_json,
+        source.require_manual_approval,
+        source.refund_policy,
+        source.custom_fields_json,
+      ]
     );
 
-    const tts = db.prepare('SELECT * FROM ticket_types WHERE event_id = ?').all(source.id);
+    const tts = await tx.queryAll('SELECT * FROM ticket_types WHERE event_id = $1', [source.id]);
     for (const tt of tts) {
-      db.prepare(`
-        INSERT INTO ticket_types (id, event_id, name, category, tier, description, perks_json, price_cents, quantity_total, sale_start_at, sale_end_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(
-        generateId('tt'),
-        newId,
-        tt.name,
-        tt.category,
-        normalizeTicketTier(tt.tier, tt.name, tt.category),
-        tt.description,
-        tt.perks_json || '[]',
-        tt.price_cents,
-        tt.quantity_total,
-        tt.sale_start_at,
-        tt.sale_end_at
+      await tx.execute(
+        `
+          INSERT INTO ticket_types (id, event_id, name, category, tier, description, perks_json, price_cents, quantity_total, sale_start_at, sale_end_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        `,
+        [
+          generateId('tt'),
+          newId,
+          tt.name,
+          tt.category,
+          normalizeTicketTier(tt.tier, tt.name, tt.category),
+          tt.description,
+          tt.perks_json || '[]',
+          tt.price_cents,
+          tt.quantity_total,
+          tt.sale_start_at,
+          tt.sale_end_at,
+        ]
       );
     }
 
-    const sessions = db.prepare('SELECT * FROM event_sessions WHERE event_id = ?').all(source.id);
+    const sessions = await tx.queryAll('SELECT * FROM event_sessions WHERE event_id = $1', [source.id]);
     for (const s of sessions) {
-      db.prepare(`
-        INSERT INTO event_sessions (id, event_id, title, speaker, description, start_at, end_at, room)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(generateId('ses'), newId, s.title, s.speaker, s.description, s.start_at, s.end_at, s.room);
+      await tx.execute(
+        `
+          INSERT INTO event_sessions (id, event_id, title, speaker, description, start_at, end_at, room)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        `,
+        [generateId('ses'), newId, s.title, s.speaker, s.description, s.start_at, s.end_at, s.room]
+      );
     }
   });
 
-  const created = db.prepare('SELECT * FROM events WHERE id = ?').get(newId);
-  res.status(201).json({ event: enrichEvent(db, created, true) });
+  const created = await db.queryOne('SELECT * FROM events WHERE id = $1', [newId]);
+  res.status(201).json({ event: await enrichEvent(db, created, true) });
 });
 
-router.post('/:id/status', requireAuth, (req, res) => {
+router.post('/:id/status', requireAuth, async (req, res) => {
   const { status } = req.body || {};
   if (!['draft', 'published', 'unpublished', 'cancelled'].includes(status)) {
     return res.status(400).json({ error: 'Statut invalide.' });
   }
   const db = getDb();
-  const access = getEventAccess(db, req.params.id, req.user);
+  const access = await getEventAccess(db, req.params.id, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isCoOrganizer) return res.status(403).json({ error: 'Accès refusé.' });
 
-  const event = db.prepare('SELECT * FROM events WHERE id = ?').get(req.params.id);
+  const event = await db.queryOne('SELECT * FROM events WHERE id = $1', [req.params.id]);
 
-  withTransaction(db, () => {
-    db.prepare("UPDATE events SET status = ?, updated_at = datetime('now') WHERE id = ?").run(status, req.params.id);
+  await withTransaction(db, async (tx) => {
+    await tx.execute(
+      'UPDATE events SET status = $1, updated_at = NOW() WHERE id = $2',
+      [status, req.params.id]
+    );
 
-    // Règle de gestion : un événement annulé entraîne l'invalidation des tickets et la notification des inscrits
     if (status === 'cancelled') {
-      const attendees = db
-        .prepare("SELECT DISTINCT attendee_email, attendee_name FROM tickets WHERE event_id = ? AND status IN ('valid', 'reserved', 'pending')")
-        .all(req.params.id);
+      const attendees = await tx.queryAll(
+        "SELECT DISTINCT attendee_email, attendee_name FROM tickets WHERE event_id = $1 AND status IN ('valid', 'reserved', 'pending')",
+        [req.params.id]
+      );
 
-      db.prepare("UPDATE tickets SET status = 'cancelled' WHERE event_id = ? AND status IN ('valid', 'reserved', 'pending')").run(req.params.id);
-      db.prepare("UPDATE orders SET status = 'cancelled', updated_at = datetime('now') WHERE event_id = ? AND status IN ('reserved', 'pending_approval', 'paid')").run(req.params.id);
+      await tx.execute(
+        "UPDATE tickets SET status = 'cancelled' WHERE event_id = $1 AND status IN ('valid', 'reserved', 'pending')",
+        [req.params.id]
+      );
+      await tx.execute(
+        "UPDATE orders SET status = 'cancelled', updated_at = NOW() WHERE event_id = $1 AND status IN ('reserved', 'pending_approval', 'paid')",
+        [req.params.id]
+      );
 
       for (const att of attendees) {
-        sendNotification(db, {
+        await sendNotification(tx, {
           eventId: req.params.id,
           recipientEmail: att.attendee_email,
           type: 'event_cancelled',
@@ -491,7 +530,7 @@ router.post('/:id/status', requireAuth, (req, res) => {
       }
     }
 
-    logAudit(db, {
+    await logAudit(tx, {
       actorId: req.user.id,
       actorEmail: req.user.email,
       action: 'EVENT_STATUS_CHANGED',
@@ -502,13 +541,13 @@ router.post('/:id/status', requireAuth, (req, res) => {
     });
   });
 
-  const updated = db.prepare('SELECT * FROM events WHERE id = ?').get(req.params.id);
-  res.json({ event: enrichEvent(db, updated, true) });
+  const updated = await db.queryOne('SELECT * FROM events WHERE id = $1', [req.params.id]);
+  res.json({ event: await enrichEvent(db, updated, true) });
 });
 
-router.post('/:id/ticket-types', requireAuth, (req, res) => {
+router.post('/:id/ticket-types', requireAuth, async (req, res) => {
   const db = getDb();
-  const access = getEventAccess(db, req.params.id, req.user);
+  const access = await getEventAccess(db, req.params.id, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isCoOrganizer) return res.status(403).json({ error: 'Accès refusé.' });
 
@@ -519,21 +558,27 @@ router.post('/:id/ticket-types', requireAuth, (req, res) => {
   const normalizedTier = normalizeTicketTier(tier, name, category);
   const qtyTotal = Math.max(1, Number(quantity_total || 1));
 
-  withTransaction(db, () => {
-    db.prepare(`
-      INSERT INTO ticket_types (id, event_id, name, category, tier, description, perks_json, price_cents, quantity_total, sale_start_at, sale_end_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, req.params.id, String(name).trim(), category, normalizedTier, description, serializePerks(perks), Number(price_cents), qtyTotal, sale_start_at, sale_end_at);
+  await withTransaction(db, async (tx) => {
+    await tx.execute(
+      `
+        INSERT INTO ticket_types (id, event_id, name, category, tier, description, perks_json, price_cents, quantity_total, sale_start_at, sale_end_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+      `,
+      [id, req.params.id, String(name).trim(), category, normalizedTier, description, serializePerks(perks), Number(price_cents), qtyTotal, sale_start_at, sale_end_at]
+    );
 
-    db.prepare(`
-      UPDATE events
-      SET max_capacity = (SELECT COALESCE(SUM(quantity_total), 0) FROM ticket_types WHERE event_id = ?),
-          updated_at = datetime('now')
-      WHERE id = ?
-    `).run(req.params.id, req.params.id);
+    await tx.execute(
+      `
+        UPDATE events
+        SET max_capacity = (SELECT COALESCE(SUM(quantity_total), 0)::int FROM ticket_types WHERE event_id = $1),
+            updated_at = NOW()
+        WHERE id = $1
+      `,
+      [req.params.id]
+    );
   });
 
-  const created = db.prepare('SELECT * FROM ticket_types WHERE id = ?').get(id);
+  const created = await db.queryOne('SELECT * FROM ticket_types WHERE id = $1', [id]);
   res.status(201).json({
     ticketType: {
       ...created,
@@ -544,13 +589,16 @@ router.post('/:id/ticket-types', requireAuth, (req, res) => {
   });
 });
 
-router.patch('/:id/ticket-types/:ttId', requireAuth, (req, res) => {
+router.patch('/:id/ticket-types/:ttId', requireAuth, async (req, res) => {
   const db = getDb();
-  const access = getEventAccess(db, req.params.id, req.user);
+  const access = await getEventAccess(db, req.params.id, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isCoOrganizer) return res.status(403).json({ error: 'Accès refusé.' });
 
-  const existing = db.prepare('SELECT * FROM ticket_types WHERE id = ? AND event_id = ?').get(req.params.ttId, req.params.id);
+  const existing = await db.queryOne(
+    'SELECT * FROM ticket_types WHERE id = $1 AND event_id = $2',
+    [req.params.ttId, req.params.id]
+  );
   if (!existing) return res.status(404).json({ error: 'Catégorie de ticket introuvable.' });
 
   const body = req.body || {};
@@ -566,22 +614,28 @@ router.patch('/:id/ticket-types/:ttId', requireAuth, (req, res) => {
   const nextDesc = body.description !== undefined ? body.description : existing.description;
   const nextPerksJson = body.perks !== undefined ? serializePerks(body.perks) : existing.perks_json;
 
-  withTransaction(db, () => {
-    db.prepare(`
-      UPDATE ticket_types
-      SET name = ?, tier = ?, price_cents = ?, quantity_total = ?, description = ?, perks_json = ?
-      WHERE id = ? AND event_id = ?
-    `).run(nextName, nextTier, nextPrice, nextQty, nextDesc, nextPerksJson, req.params.ttId, req.params.id);
+  await withTransaction(db, async (tx) => {
+    await tx.execute(
+      `
+        UPDATE ticket_types
+        SET name = $1, tier = $2, price_cents = $3, quantity_total = $4, description = $5, perks_json = $6
+        WHERE id = $7 AND event_id = $8
+      `,
+      [nextName, nextTier, nextPrice, nextQty, nextDesc, nextPerksJson, req.params.ttId, req.params.id]
+    );
 
-    db.prepare(`
-      UPDATE events
-      SET max_capacity = (SELECT COALESCE(SUM(quantity_total), 0) FROM ticket_types WHERE event_id = ?),
-          updated_at = datetime('now')
-      WHERE id = ?
-    `).run(req.params.id, req.params.id);
+    await tx.execute(
+      `
+        UPDATE events
+        SET max_capacity = (SELECT COALESCE(SUM(quantity_total), 0)::int FROM ticket_types WHERE event_id = $1),
+            updated_at = NOW()
+        WHERE id = $1
+      `,
+      [req.params.id]
+    );
   });
 
-  const updated = db.prepare('SELECT * FROM ticket_types WHERE id = ?').get(req.params.ttId);
+  const updated = await db.queryOne('SELECT * FROM ticket_types WHERE id = $1', [req.params.ttId]);
   res.json({
     ticketType: {
       ...updated,
@@ -592,9 +646,9 @@ router.patch('/:id/ticket-types/:ttId', requireAuth, (req, res) => {
   });
 });
 
-router.post('/:id/sessions', requireAuth, (req, res) => {
+router.post('/:id/sessions', requireAuth, async (req, res) => {
   const db = getDb();
-  const access = getEventAccess(db, req.params.id, req.user);
+  const access = await getEventAccess(db, req.params.id, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isCoOrganizer) return res.status(403).json({ error: 'Accès refusé.' });
 
@@ -602,35 +656,39 @@ router.post('/:id/sessions', requireAuth, (req, res) => {
   if (!title || !start_at || !end_at) return res.status(400).json({ error: 'Titre et horaires requis.' });
 
   const id = generateId('ses');
-  db.prepare(`
-    INSERT INTO event_sessions (id, event_id, title, speaker, description, start_at, end_at, room)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(id, req.params.id, title, speaker, description, start_at, end_at, room);
+  await db.execute(
+    `
+      INSERT INTO event_sessions (id, event_id, title, speaker, description, start_at, end_at, room)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    `,
+    [id, req.params.id, title, speaker, description, start_at, end_at, room]
+  );
 
-  res.status(201).json({ session: db.prepare('SELECT * FROM event_sessions WHERE id = ?').get(id) });
+  const session = await db.queryOne('SELECT * FROM event_sessions WHERE id = $1', [id]);
+  res.status(201).json({ session });
 });
 
-router.delete('/:id/sessions/:sessionId', requireAuth, (req, res) => {
+router.delete('/:id/sessions/:sessionId', requireAuth, async (req, res) => {
   const db = getDb();
-  const access = getEventAccess(db, req.params.id, req.user);
+  const access = await getEventAccess(db, req.params.id, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isCoOrganizer) return res.status(403).json({ error: 'Accès refusé.' });
-  db.prepare('DELETE FROM event_sessions WHERE id = ? AND event_id = ?').run(req.params.sessionId, req.params.id);
+  await db.execute('DELETE FROM event_sessions WHERE id = $1 AND event_id = $2', [req.params.sessionId, req.params.id]);
   res.json({ deleted: true });
 });
 
-router.get('/:id/promos', requireAuth, (req, res) => {
+router.get('/:id/promos', requireAuth, async (req, res) => {
   const db = getDb();
-  const access = getEventAccess(db, req.params.id, req.user);
+  const access = await getEventAccess(db, req.params.id, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isCoOrganizer) return res.status(403).json({ error: 'Accès refusé.' });
-  const promos = db.prepare('SELECT * FROM promo_codes WHERE event_id = ?').all(req.params.id);
+  const promos = await db.queryAll('SELECT * FROM promo_codes WHERE event_id = $1', [req.params.id]);
   res.json({ promos });
 });
 
-router.post('/:id/promos', requireAuth, (req, res) => {
+router.post('/:id/promos', requireAuth, async (req, res) => {
   const db = getDb();
-  const access = getEventAccess(db, req.params.id, req.user);
+  const access = await getEventAccess(db, req.params.id, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isCoOrganizer) return res.status(403).json({ error: 'Accès refusé.' });
 
@@ -638,39 +696,47 @@ router.post('/:id/promos', requireAuth, (req, res) => {
   if (!code) return res.status(400).json({ error: 'Code promo requis.' });
   const id = generateId('prm');
   try {
-    db.prepare(`
-      INSERT INTO promo_codes (id, event_id, code, discount_type, discount_value, max_uses, valid_until, active)
-      VALUES (?, ?, ?, ?, ?, ?, ?, 1)
-    `).run(id, req.params.id, String(code).trim().toUpperCase(), discount_type, Number(discount_value), Number(max_uses), valid_until);
-  } catch {
-    return res.status(409).json({ error: 'Ce code promo existe déjà pour cet événement.' });
+    await db.execute(
+      `
+        INSERT INTO promo_codes (id, event_id, code, discount_type, discount_value, max_uses, valid_until, active)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, 1)
+      `,
+      [id, req.params.id, String(code).trim().toUpperCase(), discount_type, Number(discount_value), Number(max_uses), valid_until]
+    );
+  } catch (err) {
+    if (err?.code === '23505') {
+      return res.status(409).json({ error: 'Ce code promo existe déjà pour cet événement.' });
+    }
+    throw err;
   }
-  res.status(201).json({ promo: db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(id) });
+  const promo = await db.queryOne('SELECT * FROM promo_codes WHERE id = $1', [id]);
+  res.status(201).json({ promo });
 });
 
-router.get('/:id/team', requireAuth, (req, res) => {
+router.get('/:id/team', requireAuth, async (req, res) => {
   const db = getDb();
-  const access = getEventAccess(db, req.params.id, req.user);
+  const access = await getEventAccess(db, req.params.id, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isCoOrganizer) return res.status(403).json({ error: 'Accès refusé.' });
 
-  const event = db.prepare('SELECT organization_id FROM events WHERE id = ?').get(req.params.id);
+  const event = await db.queryOne('SELECT organization_id FROM events WHERE id = $1', [req.params.id]);
   const members = event.organization_id
-    ? db
-        .prepare(`
+    ? await db.queryAll(
+        `
           SELECT om.id, om.role, u.id AS user_id, u.name, u.email
           FROM organization_members om
           JOIN users u ON u.id = om.user_id
-          WHERE om.organization_id = ?
-        `)
-        .all(event.organization_id)
+          WHERE om.organization_id = $1
+        `,
+        [event.organization_id]
+      )
     : [];
   res.json({ members });
 });
 
-router.post('/:id/team', requireAuth, (req, res) => {
+router.post('/:id/team', requireAuth, async (req, res) => {
   const db = getDb();
-  const access = getEventAccess(db, req.params.id, req.user);
+  const access = await getEventAccess(db, req.params.id, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isCoOrganizer) return res.status(403).json({ error: 'Accès refusé.' });
 
@@ -679,28 +745,34 @@ router.post('/:id/team', requireAuth, (req, res) => {
     return res.status(400).json({ error: 'E-mail et rôle valide (co_organizer ou scanner) requis.' });
   }
 
-  const event = db.prepare('SELECT organization_id FROM events WHERE id = ?').get(req.params.id);
+  const event = await db.queryOne('SELECT organization_id FROM events WHERE id = $1', [req.params.id]);
   const normalizedEmail = String(email).trim().toLowerCase();
 
-  const member = withTransaction(db, () => {
-    let user = db.prepare('SELECT id, name, email, role FROM users WHERE email = ?').get(normalizedEmail);
+  const member = await withTransaction(db, async (tx) => {
+    let user = await tx.queryOne('SELECT id, name, email, role FROM users WHERE email = $1', [normalizedEmail]);
     if (!user) {
       const userId = generateId('usr');
-      db.prepare(`
-        INSERT INTO users (id, name, email, password_hash, role, status, email_verified)
-        VALUES (?, ?, ?, ?, ?, 'active', 1)
-      `).run(userId, name || normalizedEmail.split('@')[0], normalizedEmail, hashPassword(password), role === 'co_organizer' ? 'organizer' : 'scanner');
-      user = db.prepare('SELECT id, name, email, role FROM users WHERE id = ?').get(userId);
+      await tx.execute(
+        `
+          INSERT INTO users (id, name, email, password_hash, role, status, email_verified)
+          VALUES ($1, $2, $3, $4, $5, 'active', 1)
+        `,
+        [userId, name || normalizedEmail.split('@')[0], normalizedEmail, hashPassword(password), role === 'co_organizer' ? 'organizer' : 'scanner']
+      );
+      user = await tx.queryOne('SELECT id, name, email, role FROM users WHERE id = $1', [userId]);
     }
 
     const memberId = generateId('mem');
-    db.prepare(`
-      INSERT INTO organization_members (id, organization_id, user_id, role)
-      VALUES (?, ?, ?, ?)
-      ON CONFLICT(organization_id, user_id) DO UPDATE SET role = excluded.role
-    `).run(memberId, event.organization_id, user.id, role);
+    await tx.execute(
+      `
+        INSERT INTO organization_members (id, organization_id, user_id, role)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (organization_id, user_id) DO UPDATE SET role = EXCLUDED.role
+      `,
+      [memberId, event.organization_id, user.id, role]
+    );
 
-    logAudit(db, {
+    await logAudit(tx, {
       actorId: req.user.id,
       actorEmail: req.user.email,
       action: 'TEAM_MEMBER_ADDED',
@@ -716,12 +788,12 @@ router.post('/:id/team', requireAuth, (req, res) => {
   res.status(201).json({ member });
 });
 
-router.delete('/:id/team/:memberId', requireAuth, (req, res) => {
+router.delete('/:id/team/:memberId', requireAuth, async (req, res) => {
   const db = getDb();
-  const access = getEventAccess(db, req.params.id, req.user);
+  const access = await getEventAccess(db, req.params.id, req.user);
   if (access.notFound) return res.status(404).json({ error: 'Événement introuvable.' });
   if (!access.isCoOrganizer) return res.status(403).json({ error: 'Accès refusé.' });
-  db.prepare('DELETE FROM organization_members WHERE id = ?').run(req.params.memberId);
+  await db.execute('DELETE FROM organization_members WHERE id = $1', [req.params.memberId]);
   res.json({ deleted: true });
 });
 

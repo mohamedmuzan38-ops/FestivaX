@@ -9,28 +9,29 @@ import { logAudit } from '../services/auditService.js';
 
 const router = express.Router();
 
-function issueOrderTickets(db, order, event) {
-  const tickets = db.prepare('SELECT * FROM tickets WHERE order_id = ?').all(order.id);
+async function issueOrderTickets(db, order, event) {
+  const tickets = await db.queryAll('SELECT * FROM tickets WHERE order_id = $1', [order.id]);
   for (const t of tickets) {
     if (t.status === 'reserved') {
-      const count = db.prepare('SELECT quantity_reserved FROM ticket_types WHERE id = ?').get(t.ticket_type_id);
-      db.prepare(`
-        UPDATE ticket_types
-        SET quantity_reserved = MAX(0, quantity_reserved - 1),
-            quantity_sold = quantity_sold + 1
-        WHERE id = ?
-      `).run(t.ticket_type_id);
-      void count;
+      await db.execute(
+        `
+          UPDATE ticket_types
+          SET quantity_reserved = GREATEST(0, quantity_reserved - 1),
+              quantity_sold = quantity_sold + 1
+          WHERE id = $1
+        `,
+        [t.ticket_type_id]
+      );
     }
   }
   const nextTicketStatus = event.require_manual_approval ? 'pending' : 'valid';
-  db.prepare("UPDATE tickets SET status = ? WHERE order_id = ? AND status IN ('reserved', 'pending')").run(
-    nextTicketStatus,
-    order.id
+  await db.execute(
+    "UPDATE tickets SET status = $1 WHERE order_id = $2 AND status IN ('reserved', 'pending')",
+    [nextTicketStatus, order.id]
   );
 
   if (nextTicketStatus === 'valid') {
-    sendNotification(db, {
+    await sendNotification(db, {
       eventId: event.id,
       userId: order.user_id,
       recipientEmail: order.buyer_email,
@@ -43,7 +44,7 @@ function issueOrderTickets(db, order, event) {
       if (t.is_gift || (t.attendee_email && t.attendee_email.toLowerCase() !== order.buyer_email.toLowerCase())) {
         const channel = ['sms', 'whatsapp', 'email'].includes(t.delivery_channel) ? t.delivery_channel : 'email';
         const recipient = t.attendee_email || t.attendee_phone || order.buyer_email;
-        sendNotification(db, {
+        await sendNotification(db, {
           eventId: event.id,
           userId: null,
           recipientEmail: recipient,
@@ -55,7 +56,7 @@ function issueOrderTickets(db, order, event) {
       }
     }
   } else {
-    sendNotification(db, {
+    await sendNotification(db, {
       eventId: event.id,
       userId: order.user_id,
       recipientEmail: order.buyer_email,
@@ -66,7 +67,7 @@ function issueOrderTickets(db, order, event) {
   }
 }
 
-router.post('/reserve', optionalAuth, (req, res) => {
+router.post('/reserve', optionalAuth, async (req, res) => {
   const {
     eventId,
     items = [],
@@ -88,11 +89,11 @@ router.post('/reserve', optionalAuth, (req, res) => {
   }
 
   const db = getDb();
-  releaseExpiredReservations(db, eventId);
+  await releaseExpiredReservations(db, eventId);
 
   try {
-    const result = withTransaction(db, () => {
-      const event = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+    const result = await withTransaction(db, async (tx) => {
+      const event = await tx.queryOne('SELECT * FROM events WHERE id = $1', [eventId]);
       if (!event || event.status !== 'published') {
         throw Object.assign(new Error('Événement introuvable ou non publié.'), { status: 404 });
       }
@@ -106,15 +107,18 @@ router.post('/reserve', optionalAuth, (req, res) => {
         }
       }
 
-      // Vérifier la capacité globale actuelle de l'événement
-      const currentTotals = db
-        .prepare('SELECT COALESCE(SUM(quantity_sold + quantity_reserved), 0) AS used FROM ticket_types WHERE event_id = ?')
-        .get(eventId);
+      const currentTotals = await tx.queryOne(
+        'SELECT COALESCE(SUM(quantity_sold + quantity_reserved), 0)::int AS used FROM ticket_types WHERE event_id = $1',
+        [eventId]
+      );
       let requestedTotalQty = 0;
       const expandedAttendees = [];
 
       for (const item of items) {
-        const tt = db.prepare('SELECT * FROM ticket_types WHERE id = ? AND event_id = ?').get(item.ticketTypeId, eventId);
+        const tt = await tx.queryOne(
+          'SELECT * FROM ticket_types WHERE id = $1 AND event_id = $2',
+          [item.ticketTypeId, eventId]
+        );
         if (!tt) {
           throw Object.assign(new Error('Type de ticket invalide.'), { status: 400 });
         }
@@ -191,7 +195,6 @@ router.post('/reserve', optionalAuth, (req, res) => {
         );
       }
 
-      // Réserver les quantités
       const countByType = new Map();
       let subtotalCents = 0;
       for (const entry of expandedAttendees) {
@@ -199,16 +202,19 @@ router.post('/reserve', optionalAuth, (req, res) => {
         subtotalCents += entry.ticketType.price_cents;
       }
       for (const [ttId, qty] of countByType.entries()) {
-        db.prepare('UPDATE ticket_types SET quantity_reserved = quantity_reserved + ? WHERE id = ?').run(qty, ttId);
+        await tx.execute(
+          'UPDATE ticket_types SET quantity_reserved = quantity_reserved + $1 WHERE id = $2',
+          [qty, ttId]
+        );
       }
 
-      // Appliquer le code promo si fourni
       let promoRow = null;
       let discountCents = 0;
       if (promoCode) {
-        promoRow = db
-          .prepare('SELECT * FROM promo_codes WHERE event_id = ? AND code = ? AND active = 1')
-          .get(eventId, String(promoCode).trim().toUpperCase());
+        promoRow = await tx.queryOne(
+          'SELECT * FROM promo_codes WHERE event_id = $1 AND code = $2 AND active = 1',
+          [eventId, String(promoCode).trim().toUpperCase()]
+        );
         if (!promoRow) {
           throw Object.assign(new Error('Code promo invalide ou inactif.'), { status: 400 });
         }
@@ -223,85 +229,90 @@ router.post('/reserve', optionalAuth, (req, res) => {
         } else {
           discountCents = Math.min(subtotalCents, promoRow.discount_value);
         }
-        db.prepare('UPDATE promo_codes SET used_count = used_count + 1 WHERE id = ?').run(promoRow.id);
+        await tx.execute('UPDATE promo_codes SET used_count = used_count + 1 WHERE id = $1', [promoRow.id]);
       }
 
       const netCents = Math.max(0, subtotalCents - discountCents);
-      const commissionPercent = Number(getSetting(db, 'commission_percent', '5'));
+      const commissionPercent = Number(await getSetting(tx, 'commission_percent', '5'));
       const feeCents = netCents > 0 ? Math.round((netCents * commissionPercent) / 100) : 0;
       const totalCents = netCents;
-      const currency = getSetting(db, 'currency', 'GNF');
+      const currency = await getSetting(tx, 'currency', 'GNF');
 
       const orderId = generateId('ord');
       const orderNumber = `CMD-${generateId().slice(0, 8).toUpperCase()}`;
       const reservedUntil = new Date(Date.now() + config.reservationTtlMinutes * 60_000).toISOString();
       const isFree = totalCents === 0;
 
-      db.prepare(`
-        INSERT INTO orders (
-          id, order_number, event_id, user_id, buyer_name, buyer_email, buyer_phone,
-          is_guest, promo_code_id, discount_cents, subtotal_cents, fee_cents, tax_cents,
-          total_cents, currency, status, payment_method, reserved_until, custom_answers_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'reserved', ?, ?, ?)
-      `).run(
-        orderId,
-        orderNumber,
-        eventId,
-        req.user?.id || null,
-        finalName,
-        finalEmail,
-        buyerPhone,
-        req.user ? 0 : 1,
-        promoRow?.id || null,
-        discountCents,
-        subtotalCents,
-        feeCents,
-        totalCents,
-        currency,
-        isFree ? 'free' : paymentMethod,
-        reservedUntil,
-        JSON.stringify(customAnswers)
+      await tx.execute(
+        `
+          INSERT INTO orders (
+            id, order_number, event_id, user_id, buyer_name, buyer_email, buyer_phone,
+            is_guest, promo_code_id, discount_cents, subtotal_cents, fee_cents, tax_cents,
+            total_cents, currency, status, payment_method, reserved_until, custom_answers_json
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 0, $13, $14, 'reserved', $15, $16, $17)
+        `,
+        [
+          orderId,
+          orderNumber,
+          eventId,
+          req.user?.id || null,
+          finalName,
+          finalEmail,
+          buyerPhone,
+          req.user ? 0 : 1,
+          promoRow?.id || null,
+          discountCents,
+          subtotalCents,
+          feeCents,
+          totalCents,
+          currency,
+          isFree ? 'free' : paymentMethod,
+          reservedUntil,
+          JSON.stringify(customAnswers),
+        ]
       );
 
       for (const entry of expandedAttendees) {
         const ticketId = generateId('tkt');
         const qrToken = generateQrToken(ticketId, eventId);
         const shareToken = generateShareToken();
-        db.prepare(`
-          INSERT INTO tickets (
-            id, ticket_number, order_id, event_id, ticket_type_id,
-            attendee_name, attendee_email, attendee_phone, custom_answers_json, qr_token, share_token, is_gift, delivery_channel, status
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'reserved')
-        `).run(
-          ticketId,
-          generateTicketNumber(),
-          orderId,
-          eventId,
-          entry.ticketType.id,
-          entry.attendeeName,
-          entry.attendeeEmail,
-          entry.attendeePhone,
-          JSON.stringify(entry.customAnswers || {}),
-          qrToken,
-          shareToken,
-          entry.isGift,
-          entry.deliveryChannel
+        await tx.execute(
+          `
+            INSERT INTO tickets (
+              id, ticket_number, order_id, event_id, ticket_type_id,
+              attendee_name, attendee_email, attendee_phone, custom_answers_json, qr_token, share_token, is_gift, delivery_channel, status
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'reserved')
+          `,
+          [
+            ticketId,
+            generateTicketNumber(),
+            orderId,
+            eventId,
+            entry.ticketType.id,
+            entry.attendeeName,
+            entry.attendeeEmail,
+            entry.attendeePhone,
+            JSON.stringify(entry.customAnswers || {}),
+            qrToken,
+            shareToken,
+            entry.isGift,
+            entry.deliveryChannel,
+          ]
         );
       }
 
-      // Si commande gratuite, confirmation directe
       if (isFree) {
         const finalStatus = event.require_manual_approval ? 'pending_approval' : 'paid';
-        db.prepare("UPDATE orders SET status = ?, reserved_until = NULL, updated_at = datetime('now') WHERE id = ?").run(
-          finalStatus,
-          orderId
+        await tx.execute(
+          'UPDATE orders SET status = $1, reserved_until = NULL, updated_at = NOW() WHERE id = $2',
+          [finalStatus, orderId]
         );
-        const orderRow = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
-        issueOrderTickets(db, orderRow, event);
+        const orderRow = await tx.queryOne('SELECT * FROM orders WHERE id = $1', [orderId]);
+        await issueOrderTickets(tx, orderRow, event);
       }
 
-      const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
-      const tickets = db.prepare('SELECT * FROM tickets WHERE order_id = ?').all(orderId);
+      const order = await tx.queryOne('SELECT * FROM orders WHERE id = $1', [orderId]);
+      const tickets = await tx.queryAll('SELECT * FROM tickets WHERE order_id = $1', [orderId]);
       return { order, tickets };
     });
 
@@ -311,18 +322,18 @@ router.post('/reserve', optionalAuth, (req, res) => {
   }
 });
 
-router.post('/:id/pay', optionalAuth, (req, res) => {
+router.post('/:id/pay', optionalAuth, async (req, res) => {
   const { method = 'card', simulateFailure = false } = req.body || {};
   const db = getDb();
-  releaseExpiredReservations(db);
+  await releaseExpiredReservations(db);
 
   try {
-    const result = withTransaction(db, () => {
-      const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id);
+    const result = await withTransaction(db, async (tx) => {
+      const order = await tx.queryOne('SELECT * FROM orders WHERE id = $1', [req.params.id]);
       if (!order) throw Object.assign(new Error('Commande introuvable.'), { status: 404 });
       if (order.status === 'paid') {
-        const tickets = db.prepare('SELECT * FROM tickets WHERE order_id = ?').all(order.id);
-        const payment = db.prepare('SELECT * FROM payments WHERE order_id = ?').get(order.id);
+        const tickets = await tx.queryAll('SELECT * FROM tickets WHERE order_id = $1', [order.id]);
+        const payment = await tx.queryOne('SELECT * FROM payments WHERE order_id = $1', [order.id]);
         return { order, tickets, payment };
       }
       if (order.status !== 'reserved') {
@@ -332,43 +343,52 @@ router.post('/:id/pay', optionalAuth, (req, res) => {
         throw Object.assign(new Error('La réservation temporaire a expiré.'), { status: 410 });
       }
 
-      const event = db.prepare('SELECT * FROM events WHERE id = ?').get(order.event_id);
+      const event = await tx.queryOne('SELECT * FROM events WHERE id = $1', [order.event_id]);
       const payId = generateId('pay');
       const reference = `TX-${generateId().slice(0, 10).toUpperCase()}`;
 
       if (simulateFailure) {
-        db.prepare(`
-          INSERT INTO payments (id, order_id, provider, reference, method, amount_cents, currency, status)
-          VALUES (?, ?, 'evt-pay-sim', ?, ?, ?, ?, 'failed')
-        `).run(payId, order.id, reference, method, order.total_cents, order.currency);
+        await tx.execute(
+          `
+            INSERT INTO payments (id, order_id, provider, reference, method, amount_cents, currency, status)
+            VALUES ($1, $2, 'evt-pay-sim', $3, $4, $5, $6, 'failed')
+          `,
+          [payId, order.id, reference, method, order.total_cents, order.currency]
+        );
         throw Object.assign(new Error('Le paiement a échoué auprès du prestataire.'), { status: 402 });
       }
 
       const receiptNumber = `REC-${new Date().getFullYear()}-${generateId().slice(0, 6).toUpperCase()}`;
-      db.prepare(`
-        INSERT INTO payments (id, order_id, provider, reference, method, amount_cents, currency, status, receipt_number)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', ?)
-      `).run(
-        payId,
-        order.id,
-        method === 'onsite' ? 'onsite-manual' : 'evt-pay-sim',
-        reference,
-        method,
-        order.total_cents,
-        order.currency,
-        receiptNumber
+      await tx.execute(
+        `
+          INSERT INTO payments (id, order_id, provider, reference, method, amount_cents, currency, status, receipt_number)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, 'paid', $8)
+        `,
+        [
+          payId,
+          order.id,
+          method === 'onsite' ? 'onsite-manual' : 'evt-pay-sim',
+          reference,
+          method,
+          order.total_cents,
+          order.currency,
+          receiptNumber,
+        ]
       );
 
       const nextStatus = event.require_manual_approval ? 'pending_approval' : 'paid';
-      db.prepare(`
-        UPDATE orders SET status = ?, payment_method = ?, reserved_until = NULL, updated_at = datetime('now')
-        WHERE id = ?
-      `).run(nextStatus, method, order.id);
+      await tx.execute(
+        `
+          UPDATE orders SET status = $1, payment_method = $2, reserved_until = NULL, updated_at = NOW()
+          WHERE id = $3
+        `,
+        [nextStatus, method, order.id]
+      );
 
-      const updatedOrder = db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id);
-      issueOrderTickets(db, updatedOrder, event);
+      const updatedOrder = await tx.queryOne('SELECT * FROM orders WHERE id = $1', [order.id]);
+      await issueOrderTickets(tx, updatedOrder, event);
 
-      logAudit(db, {
+      await logAudit(tx, {
         actorId: req.user?.id || null,
         actorEmail: req.user?.email || order.buyer_email,
         action: 'ORDER_PAID',
@@ -378,8 +398,8 @@ router.post('/:id/pay', optionalAuth, (req, res) => {
         ipAddress: req.ip,
       });
 
-      const tickets = db.prepare('SELECT * FROM tickets WHERE order_id = ?').all(order.id);
-      const payment = db.prepare('SELECT * FROM payments WHERE id = ?').get(payId);
+      const tickets = await tx.queryAll('SELECT * FROM tickets WHERE order_id = $1', [order.id]);
+      const payment = await tx.queryOne('SELECT * FROM payments WHERE id = $1', [payId]);
       return { order: updatedOrder, tickets, payment };
     });
 
@@ -389,19 +409,19 @@ router.post('/:id/pay', optionalAuth, (req, res) => {
   }
 });
 
-router.post('/:id/approve', requireAuth, (req, res) => {
+router.post('/:id/approve', requireAuth, async (req, res) => {
   const db = getDb();
-  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id);
+  const order = await db.queryOne('SELECT * FROM orders WHERE id = $1', [req.params.id]);
   if (!order) return res.status(404).json({ error: 'Commande introuvable.' });
 
-  const access = getEventAccess(db, order.event_id, req.user);
+  const access = await getEventAccess(db, order.event_id, req.user);
   if (!access.isCoOrganizer) return res.status(403).json({ error: 'Accès refusé.' });
 
-  withTransaction(db, () => {
-    const event = db.prepare('SELECT * FROM events WHERE id = ?').get(order.event_id);
-    db.prepare("UPDATE orders SET status = 'paid', updated_at = datetime('now') WHERE id = ?").run(order.id);
-    db.prepare("UPDATE tickets SET status = 'valid' WHERE order_id = ? AND status = 'pending'").run(order.id);
-    sendNotification(db, {
+  await withTransaction(db, async (tx) => {
+    const event = await tx.queryOne('SELECT * FROM events WHERE id = $1', [order.event_id]);
+    await tx.execute("UPDATE orders SET status = 'paid', updated_at = NOW() WHERE id = $1", [order.id]);
+    await tx.execute("UPDATE tickets SET status = 'valid' WHERE order_id = $1 AND status = 'pending'", [order.id]);
+    await sendNotification(tx, {
       eventId: event.id,
       userId: order.user_id,
       recipientEmail: order.buyer_email,
@@ -411,15 +431,16 @@ router.post('/:id/approve', requireAuth, (req, res) => {
     });
   });
 
-  res.json({ order: db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id) });
+  const updated = await db.queryOne('SELECT * FROM orders WHERE id = $1', [order.id]);
+  res.json({ order: updated });
 });
 
-router.post('/:id/cancel', optionalAuth, (req, res) => {
+router.post('/:id/cancel', optionalAuth, async (req, res) => {
   const db = getDb();
-  const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(req.params.id);
+  const order = await db.queryOne('SELECT * FROM orders WHERE id = $1', [req.params.id]);
   if (!order) return res.status(404).json({ error: 'Commande introuvable.' });
 
-  const access = req.user ? getEventAccess(db, order.event_id, req.user) : {};
+  const access = req.user ? await getEventAccess(db, order.event_id, req.user) : {};
   const emailMatch = req.body?.email && req.body.email.trim().toLowerCase() === order.buyer_email.toLowerCase();
   const isOwner = req.user && (req.user.id === order.user_id || req.user.email.toLowerCase() === order.buyer_email.toLowerCase());
   if (!access.isCoOrganizer && !isOwner && !emailMatch) {
@@ -430,13 +451,19 @@ router.post('/:id/cancel', optionalAuth, (req, res) => {
     return res.status(400).json({ error: 'Commande déjà annulée ou expirée.' });
   }
 
-  withTransaction(db, () => {
-    const tickets = db.prepare('SELECT * FROM tickets WHERE order_id = ?').all(order.id);
+  await withTransaction(db, async (tx) => {
+    const tickets = await tx.queryAll('SELECT * FROM tickets WHERE order_id = $1', [order.id]);
     for (const t of tickets) {
       if (t.status === 'reserved') {
-        db.prepare('UPDATE ticket_types SET quantity_reserved = MAX(0, quantity_reserved - 1) WHERE id = ?').run(t.ticket_type_id);
+        await tx.execute(
+          'UPDATE ticket_types SET quantity_reserved = GREATEST(0, quantity_reserved - 1) WHERE id = $1',
+          [t.ticket_type_id]
+        );
       } else if (['valid', 'pending', 'used'].includes(t.status)) {
-        db.prepare('UPDATE ticket_types SET quantity_sold = MAX(0, quantity_sold - 1) WHERE id = ?').run(t.ticket_type_id);
+        await tx.execute(
+          'UPDATE ticket_types SET quantity_sold = GREATEST(0, quantity_sold - 1) WHERE id = $1',
+          [t.ticket_type_id]
+        );
       }
     }
 
@@ -444,15 +471,15 @@ router.post('/:id/cancel', optionalAuth, (req, res) => {
     const nextOrderStatus = refunded ? 'refunded' : 'cancelled';
     const nextTicketStatus = refunded ? 'refunded' : 'cancelled';
 
-    db.prepare("UPDATE tickets SET status = ? WHERE order_id = ?").run(nextTicketStatus, order.id);
-    db.prepare("UPDATE orders SET status = ?, updated_at = datetime('now') WHERE id = ?").run(nextOrderStatus, order.id);
+    await tx.execute('UPDATE tickets SET status = $1 WHERE order_id = $2', [nextTicketStatus, order.id]);
+    await tx.execute('UPDATE orders SET status = $1, updated_at = NOW() WHERE id = $2', [nextOrderStatus, order.id]);
     if (refunded) {
-      db.prepare("UPDATE payments SET status = 'refunded', updated_at = datetime('now') WHERE order_id = ?").run(order.id);
+      await tx.execute("UPDATE payments SET status = 'refunded', updated_at = NOW() WHERE order_id = $1", [order.id]);
     }
 
-    notifyWaitlistIfAvailable(db, order.event_id);
+    await notifyWaitlistIfAvailable(tx, order.event_id);
 
-    sendNotification(db, {
+    await sendNotification(tx, {
       eventId: order.event_id,
       userId: order.user_id,
       recipientEmail: order.buyer_email,
@@ -463,7 +490,7 @@ router.post('/:id/cancel', optionalAuth, (req, res) => {
         : `Votre commande ${order.order_number} a bien été annulée.`,
     });
 
-    logAudit(db, {
+    await logAudit(tx, {
       actorId: req.user?.id || null,
       actorEmail: req.user?.email || order.buyer_email,
       action: 'ORDER_CANCELLED',
@@ -474,84 +501,92 @@ router.post('/:id/cancel', optionalAuth, (req, res) => {
     });
   });
 
-  res.json({ order: db.prepare('SELECT * FROM orders WHERE id = ?').get(order.id) });
+  const updated = await db.queryOne('SELECT * FROM orders WHERE id = $1', [order.id]);
+  res.json({ order: updated });
 });
 
-router.get('/mine', requireAuth, (req, res) => {
+router.get('/mine', requireAuth, async (req, res) => {
   const db = getDb();
-  const orders = db
-    .prepare(`
+  const orders = await db.queryAll(
+    `
       SELECT o.*, e.title AS event_title, e.start_at AS event_start_at, e.location_name,
         p.receipt_number, p.reference AS payment_reference, p.status AS payment_status
       FROM orders o
       JOIN events e ON e.id = o.event_id
       LEFT JOIN payments p ON p.order_id = o.id
-      WHERE o.user_id = ? OR LOWER(o.buyer_email) = ?
+      WHERE o.user_id = $1 OR LOWER(o.buyer_email) = $2
       ORDER BY o.created_at DESC
-    `)
-    .all(req.user.id, req.user.email.toLowerCase());
+    `,
+    [req.user.id, req.user.email.toLowerCase()]
+  );
   res.json({ orders });
 });
 
-router.get('/:id', optionalAuth, (req, res) => {
+router.get('/:id', optionalAuth, async (req, res) => {
   const db = getDb();
-  const order = db
-    .prepare(`
+  const order = await db.queryOne(
+    `
       SELECT o.*, e.title AS event_title, e.start_at AS event_start_at, e.location_name, e.address,
         p.receipt_number, p.reference AS payment_reference, p.status AS payment_status
       FROM orders o
       JOIN events e ON e.id = o.event_id
       LEFT JOIN payments p ON p.order_id = o.id
-      WHERE o.id = ?
-    `)
-    .get(req.params.id);
+      WHERE o.id = $1
+    `,
+    [req.params.id]
+  );
   if (!order) return res.status(404).json({ error: 'Commande introuvable.' });
 
-  const tickets = db
-    .prepare(`
+  const rawTickets = await db.queryAll(
+    `
       SELECT t.*, tt.name AS ticket_type_name, tt.tier AS ticket_tier,
         tt.description AS ticket_description, tt.perks_json AS ticket_perks_json, tt.price_cents
       FROM tickets t
       JOIN ticket_types tt ON tt.id = t.ticket_type_id
-      WHERE t.order_id = ?
-    `)
-    .all(order.id)
-    .map((row) => {
-      let perks = [];
-      try {
-        perks = JSON.parse(row.ticket_perks_json || '[]');
-      } catch {
-        perks = [];
-      }
-      return {
-        ...row,
-        ticket_tier: row.ticket_tier || 'standard',
-        ticket_perks: Array.isArray(perks) ? perks : [],
-      };
-    });
+      WHERE t.order_id = $1
+    `,
+    [order.id]
+  );
+  const tickets = rawTickets.map((row) => {
+    let perks = [];
+    try {
+      perks = JSON.parse(row.ticket_perks_json || '[]');
+    } catch {
+      perks = [];
+    }
+    return {
+      ...row,
+      ticket_tier: row.ticket_tier || 'standard',
+      ticket_perks: Array.isArray(perks) ? perks : [],
+    };
+  });
   res.json({ order, tickets });
 });
 
-router.post('/waitlist', optionalAuth, (req, res) => {
+router.post('/waitlist', optionalAuth, async (req, res) => {
   const { eventId, ticketTypeId = null, name, email, phone = '', quantity = 1 } = req.body || {};
   if (!eventId || !(name || req.user?.name) || !(email || req.user?.email)) {
     return res.status(400).json({ error: 'Événement, nom et e-mail requis.' });
   }
   const db = getDb();
   const id = generateId('wl');
-  db.prepare(`
-    INSERT INTO waitlist (id, event_id, ticket_type_id, name, email, phone, quantity, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting')
-  `).run(
-    id,
-    eventId,
-    ticketTypeId,
-    (name || req.user.name).trim(),
-    (email || req.user.email).trim().toLowerCase(),
-    phone,
-    Number(quantity)
+  await db.execute(
+    `
+      INSERT INTO waitlist (id, event_id, ticket_type_id, name, email, phone, quantity, status)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, 'waiting')
+    `,
+    [
+      id,
+      eventId,
+      ticketTypeId,
+      (name || req.user.name).trim(),
+      (email || req.user.email).trim().toLowerCase(),
+      phone,
+      Number(quantity),
+    ]
   );
-  res.status(201).json({ entry: db.prepare('SELECT * FROM waitlist WHERE id = ?').get(id) });
+  const entry = await db.queryOne('SELECT * FROM waitlist WHERE id = $1', [id]);
+  res.status(201).json({ entry });
 });
 
 export default router;
