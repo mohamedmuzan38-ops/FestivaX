@@ -18,5 +18,7 @@ coverage/
 # SystÃ¨me
 .DS_Store
 Thumbs.db
-# Images téléversées (uploads)
+# Images tï¿½lï¿½versï¿½es (uploads)
 server/uploads/
+.vercel
+.env*
