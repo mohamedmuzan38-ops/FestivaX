@@ -18,3 +18,5 @@ coverage/
 # SystÃ¨me
 .DS_Store
 Thumbs.db
+# Images téléversées (uploads)
+server/uploads/
