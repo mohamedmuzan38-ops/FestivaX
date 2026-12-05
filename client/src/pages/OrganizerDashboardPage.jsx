@@ -314,7 +314,7 @@ export default function OrganizerDashboardPage() {
 
   return (
     <div className="grid" style={{ gap: '1rem' }}>
-      <div className="between">
+      <div className="between responsive-stack-xs">
         <h1 style={{ margin: 0 }}>Espace Organisateur</h1>
         <button type="button" className="btn btn-primary" onClick={() => setShowCreate(!showCreate)}>
           <Plus size={16} /> Créer un événement
@@ -393,7 +393,7 @@ export default function OrganizerDashboardPage() {
                   Ajoutez autant de catégories que vous souhaitez (Standard, VIP, VVIP…). Chaque gamme possède son propre design.
                 </span>
               </div>
-              <div className="row">
+              <div className="row responsive-stack-xs">
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -599,7 +599,7 @@ export default function OrganizerDashboardPage() {
                 <img
                   src={newEvent.banner_url}
                   alt="Aperçu de l’affiche"
-                  style={{ maxHeight: 160, borderRadius: 10, border: '1px solid var(--border)', objectFit: 'cover' }}
+                  style={{ maxHeight: 160, maxWidth: '100%', borderRadius: 10, border: '1px solid var(--border)', objectFit: 'cover' }}
                 />
                 <div>
                   <button
@@ -626,7 +626,7 @@ export default function OrganizerDashboardPage() {
             />
             Validation manuelle des inscriptions requise
           </label>
-          <div className="row">
+          <div className="row responsive-stack-xs">
             <button type="submit" className="btn btn-primary">Publier l’événement</button>
             <button type="button" className="btn btn-secondary" onClick={() => setShowCreate(false)}>Fermer</button>
           </div>
@@ -651,6 +651,8 @@ export default function OrganizerDashboardPage() {
                     type="button"
                     onClick={() => setSelectedId(ev.id)}
                     style={{
+                      width: '100%',
+                      minWidth: 0,
                       textAlign: 'left',
                       padding: '0.85rem',
                       borderRadius: 11,
@@ -668,8 +670,8 @@ export default function OrganizerDashboardPage() {
                       <StatusBadge status={ev.status} />
                     </div>
                     <div className="muted" style={{ fontSize: '0.8rem', display: 'flex', flexDirection: 'column', gap: 2 }}>
-                      <span className="row" style={{ gap: 5 }}><Calendar size={12} /> {formatDate(ev.start_at)}</span>
-                      <span className="row" style={{ gap: 5 }}><MapPin size={12} /> {ev.location_name}</span>
+                      <span className="meta-item" style={{ gap: 5 }}><Calendar size={12} /> <span>{formatDate(ev.start_at)}</span></span>
+                      <span className="meta-item" style={{ gap: 5 }}><MapPin size={12} /> <span>{ev.location_name}</span></span>
                       <span>Places occupées : {ev.used_capacity} / {ev.max_capacity}</span>
                     </div>
                   </button>
@@ -757,7 +759,7 @@ export default function OrganizerDashboardPage() {
 
           {dash && (
             <>
-              <div className="grid grid-4">
+              <div className="grid kpi-grid">
                 <div className="card kpi-card">
                   <span className="muted">Inscriptions / Vendus</span>
                   <span className="kpi-value">{dash.kpis.soldCount} / {dash.kpis.maxCapacity}</span>
@@ -1010,9 +1012,9 @@ export default function OrganizerDashboardPage() {
 
               {tab === 'attendees' && (
                 <div className="card">
-                  <div className="between" style={{ marginBottom: '0.85rem' }}>
+                  <div className="between responsive-stack-xs" style={{ marginBottom: '0.85rem' }}>
                     <h3 style={{ margin: 0 }}>Participants ({dash.attendees.length})</h3>
-                    <div className="row">
+                    <div className="row responsive-stack-xs">
                       <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleDownloadCsv('attendees')}>
                         <Download size={14} /> CSV Inscrits
                       </button>
@@ -1034,8 +1036,10 @@ export default function OrganizerDashboardPage() {
                           <tr key={a.id}>
                             <td data-label="Billet"><code>{a.ticket_number}</code></td>
                             <td data-label="Participant">
-                              <div>{a.attendee_name}</div>
-                              <div className="muted" style={{ fontSize: '0.8rem' }}>{a.attendee_email || a.attendee_phone || '-'}</div>
+                              <div>
+                                <div>{a.attendee_name}</div>
+                                <div className="muted" style={{ fontSize: '0.8rem' }}>{a.attendee_email || a.attendee_phone || '-'}</div>
+                              </div>
                             </td>
                             <td data-label="Type">{a.ticket_type_name}</td>
                             <td data-label="Statut"><StatusBadge status={a.status} /></td>
@@ -1179,9 +1183,9 @@ export default function OrganizerDashboardPage() {
                     <h3 style={{ marginTop: 0 }}>Équipe actuelle</h3>
                     {team.map((m) => (
                       <div key={m.id} className="between" style={{ padding: '0.5rem 0', borderBottom: '1px solid var(--border)' }}>
-                        <div>
+                        <div style={{ minWidth: 0 }}>
                           <strong>{m.name}</strong>
-                          <div className="muted">{m.email}</div>
+                          <div className="muted" style={{ overflowWrap: 'anywhere' }}>{m.email}</div>
                         </div>
                         <span className="badge badge-info">{m.role}</span>
                       </div>

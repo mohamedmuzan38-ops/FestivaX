@@ -158,9 +158,9 @@ export default function EventsListPage() {
                   {ev.description.slice(0, 110)}{ev.description.length > 110 ? '...' : ''}
                 </p>
                 <div className="muted" style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.84rem' }}>
-                  <span className="row"><Calendar size={14} /> {formatDate(ev.start_at)}</span>
-                  <span className="row"><MapPin size={14} /> {ev.location_name}</span>
-                  <span className="row"><Users size={14} /> {ev.remaining_capacity} place(s) restante(s)</span>
+                  <span className="meta-item"><Calendar size={14} /> <span>{formatDate(ev.start_at)}</span></span>
+                  <span className="meta-item"><MapPin size={14} /> <span>{ev.location_name}</span></span>
+                  <span className="meta-item"><Users size={14} /> <span>{ev.remaining_capacity} place(s) restante(s)</span></span>
                 </div>
                 <Link to={`/events/${ev.id}`} className="btn btn-primary" style={{ marginTop: '0.5rem' }}>
                   Voir &amp; S’inscrire

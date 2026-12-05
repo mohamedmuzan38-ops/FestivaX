@@ -223,12 +223,12 @@ export default function EventDetailPage() {
           <h1 style={{ margin: '0 0 0.65rem' }}>{event.title}</h1>
           <p style={{ marginTop: 0 }}>{event.description}</p>
           <div className="grid grid-3 muted">
-            <div className="row"><Calendar size={16} /> Début : {formatDate(event.start_at)}</div>
-            <div className="row"><Clock size={16} /> Fin : {formatDate(event.end_at)}</div>
-            <div className="row"><MapPin size={16} /> {event.location_name} {event.address ? `(${event.address})` : ''}</div>
+            <div className="meta-item"><Calendar size={16} /> <span>Début : {formatDate(event.start_at)}</span></div>
+            <div className="meta-item"><Clock size={16} /> <span>Fin : {formatDate(event.end_at)}</span></div>
+            <div className="meta-item"><MapPin size={16} /> <span>{event.location_name} {event.address ? `(${event.address})` : ''}</span></div>
           </div>
-          <div className="row muted" style={{ marginTop: '0.5rem' }}>
-            <Users size={16} /> Places restantes : <strong>{event.remaining_capacity}</strong> / {event.max_capacity}
+          <div className="meta-item muted" style={{ marginTop: '0.5rem' }}>
+            <Users size={16} /> <span>Places restantes : <strong>{event.remaining_capacity}</strong> / {event.max_capacity}</span>
           </div>
         </div>
       </div>
@@ -421,7 +421,7 @@ export default function EventDetailPage() {
                 </span>
               </div>
               {ticketHolders.length > 1 && (
-                <div className="row">
+                <div className="row responsive-stack-xs">
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
@@ -452,7 +452,7 @@ export default function EventDetailPage() {
                     </div>
                   </div>
 
-                  <div className="row" style={{ marginBottom: '0.75rem' }}>
+                  <div className="row responsive-stack-xs" style={{ marginBottom: '0.75rem' }}>
                     <button
                       type="button"
                       className={`btn btn-sm ${holder.mode === 'self' ? 'btn-primary' : 'btn-secondary'}`}

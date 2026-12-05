@@ -88,13 +88,13 @@ export default function TicketCard({
         {(startAt || location) && (
           <div className="ticket-tier-meta">
             {startAt && (
-              <span className="row" style={{ gap: '0.35rem' }}>
-                <Calendar size={13} /> {formatDate(startAt)}
+              <span className="meta-item" style={{ gap: '0.35rem' }}>
+                <Calendar size={13} /> <span>{formatDate(startAt)}</span>
               </span>
             )}
             {location && (
-              <span className="row" style={{ gap: '0.35rem' }}>
-                <MapPin size={13} /> {location}
+              <span className="meta-item" style={{ gap: '0.35rem' }}>
+                <MapPin size={13} /> <span>{location}</span>
               </span>
             )}
           </div>
@@ -150,15 +150,7 @@ export default function TicketCard({
 
       {/* Secure Share Bar for Beneficiary */}
       {showShareTools && ticket.share_token && ticket.status === 'valid' && (
-        <div
-          style={{
-            margin: '0 1.1rem 0.75rem',
-            padding: '0.65rem 0.8rem',
-            borderRadius: 10,
-            background: tier === 'vvip' ? 'rgba(255,255,255,0.08)' : '#f8fafc',
-            border: tier === 'vvip' ? '1px solid rgba(192,132,252,0.28)' : '1px solid var(--border)',
-          }}
-        >
+        <div className="ticket-tier-share">
           <div className="between" style={{ marginBottom: '0.45rem' }}>
             <span style={{ fontSize: '0.77rem', fontWeight: 600 }}>
               Lien sécurisé du bénéficiaire (sans compte)

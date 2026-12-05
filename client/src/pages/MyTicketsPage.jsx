@@ -158,7 +158,7 @@ export default function MyTicketsPage() {
               />
             </div>
           </div>
-          <div className="row">
+          <div className="row responsive-stack-xs">
             <button type="submit" className="btn btn-primary btn-sm">Confirmer le transfert</button>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => setTransferTarget(null)}>Annuler</button>
           </div>
@@ -170,7 +170,7 @@ export default function MyTicketsPage() {
           <p className="muted" style={{ margin: 0 }}>Aucun billet disponible pour le moment.</p>
         </div>
       ) : (
-        <div className="grid grid-2">
+        <div className="grid grid-tickets">
           {tickets.map((t) => (
             <TicketCard
               key={t.id}

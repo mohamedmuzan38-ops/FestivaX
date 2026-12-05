@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Calendar, Ticket, LayoutDashboard, QrCode, Shield, LogIn, LogOut, User, Menu, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -10,6 +10,19 @@ export default function Navbar() {
 
   const isActive = (path) => (location.pathname === path ? 'nav-link active' : 'nav-link');
   const closeMenu = () => setMenuOpen(false);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [menuOpen]);
 
   return (
     <header className="navbar">

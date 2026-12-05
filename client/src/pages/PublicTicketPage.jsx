@@ -89,10 +89,10 @@ export default function PublicTicketPage() {
             <p style={{ marginTop: 0, color: 'var(--text-muted)' }}>{ticket.event_description}</p>
           )}
           <div className="grid grid-3 muted" style={{ fontSize: '0.88rem' }}>
-            <div className="row"><Calendar size={15} /> Début : {formatDate(ticket.event_start_at)}</div>
-            <div className="row"><Clock size={15} /> Fin : {formatDate(ticket.event_end_at)}</div>
-            <div className="row">
-              <MapPin size={15} /> {ticket.location_name}{ticket.address ? ` (${ticket.address})` : ''}
+            <div className="meta-item"><Calendar size={15} /> <span>Début : {formatDate(ticket.event_start_at)}</span></div>
+            <div className="meta-item"><Clock size={15} /> <span>Fin : {formatDate(ticket.event_end_at)}</span></div>
+            <div className="meta-item">
+              <MapPin size={15} /> <span>{ticket.location_name}{ticket.address ? ` (${ticket.address})` : ''}</span>
             </div>
           </div>
         </div>

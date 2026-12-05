@@ -210,7 +210,7 @@ export default function ScannerPage() {
   return (
     <div className="grid" style={{ maxWidth: 680, margin: '0 auto', gap: '1rem' }}>
       <div className="card">
-        <div className="between" style={{ marginBottom: '0.75rem' }}>
+        <div className="between responsive-stack-xs" style={{ marginBottom: '0.75rem' }}>
           <h1 style={{ margin: 0, fontSize: '1.35rem' }}>Contrôle d’accès &amp; Scan QR</h1>
           <button
             type="button"
@@ -241,7 +241,7 @@ export default function ScannerPage() {
           </div>
         </div>
 
-        <div className="row">
+        <div className="row responsive-stack-xs">
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleDownloadOfflineBundle}>
             Télécharger pack hors-ligne
           </button>
@@ -329,10 +329,10 @@ export default function ScannerPage() {
             {searchResults.map((t) => (
               <div
                 key={t.id}
-                className="between"
+                className="between responsive-stack-xs"
                 style={{ padding: '0.65rem', border: '1px solid var(--border)', borderRadius: 8 }}
               >
-                <div>
+                <div style={{ minWidth: 0, flex: '1 1 200px' }}>
                   <strong>{t.attendee_name}</strong> <StatusBadge status={t.status} />
                   <div className="muted" style={{ fontSize: '0.82rem' }}>
                     {t.ticket_number} · {t.ticket_type_name} · {t.attendee_email}

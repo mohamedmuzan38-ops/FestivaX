@@ -80,7 +80,7 @@ export default function CheckoutPage() {
         {order.status === 'reserved' && secondsLeft !== null && (
           <div className="alert alert-info" style={{ marginTop: '1rem', marginBottom: 0 }}>
             <div className="between">
-              <span className="row"><Clock size={16} /> Places réservées temporairement pendant le paiement :</span>
+              <span className="meta-item"><Clock size={16} /> <span>Places réservées temporairement pendant le paiement :</span></span>
               <strong>{mins}:{secs}</strong>
             </div>
           </div>
@@ -92,14 +92,14 @@ export default function CheckoutPage() {
       {order.status === 'reserved' && (
         <div className="card">
           <h2 style={{ marginTop: 0 }}>Paiement sécurisé</h2>
-          <div className="between" style={{ marginBottom: '1rem', padding: '0.75rem', background: 'var(--surface-alt)', borderRadius: 10 }}>
+          <div className="between responsive-stack-xs" style={{ marginBottom: '1rem', padding: '0.75rem', background: 'var(--surface-alt)', borderRadius: 10 }}>
             <div>
               <div>Sous-total : {formatMoney(order.subtotal_cents, order.currency)}</div>
               {order.discount_cents > 0 && (
                 <div style={{ color: 'var(--success)' }}>Réduction promo : -{formatMoney(order.discount_cents, order.currency)}</div>
               )}
             </div>
-            <div style={{ textAlign: 'right' }}>
+            <div className="checkout-total-box">
               <span className="muted">Total à payer</span>
               <div style={{ fontSize: '1.4rem', fontWeight: 800 }}>{formatMoney(order.total_cents, order.currency)}</div>
             </div>
@@ -143,7 +143,7 @@ export default function CheckoutPage() {
 
       {['paid', 'pending_approval'].includes(order.status) && (
         <div className="card">
-          <div className="between" style={{ marginBottom: '1rem' }}>
+          <div className="between responsive-stack-xs" style={{ marginBottom: '1rem' }}>
             <div>
               <h2 style={{ margin: 0 }}>
                 {order.status === 'paid' ? 'Vos billets QR sont prêts !' : 'Inscription en attente de validation'}
@@ -158,7 +158,7 @@ export default function CheckoutPage() {
             <Link to="/tickets" className="btn btn-secondary btn-sm">Tous mes billets</Link>
           </div>
 
-          <div className="grid grid-2">
+          <div className="grid grid-tickets">
             {tickets.map((t) => (
               <TicketCard
                 key={t.id}

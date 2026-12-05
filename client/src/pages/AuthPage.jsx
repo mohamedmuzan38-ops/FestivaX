@@ -226,7 +226,7 @@ export default function AuthPage() {
 
         <hr style={{ margin: '1.25rem 0', borderColor: 'var(--border)' }} />
         <h3 style={{ marginTop: 0 }}>Confidentialité &amp; RGPD</h3>
-        <div className="row">
+        <div className="row responsive-stack-xs">
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleGdprExport}>
             Exporter mes données (JSON)
           </button>
