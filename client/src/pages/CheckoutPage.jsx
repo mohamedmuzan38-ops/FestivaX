@@ -92,37 +92,37 @@ export default function CheckoutPage() {
       {order.status === 'reserved' && (
         <div className="card">
           <h2 style={{ marginTop: 0 }}>Paiement sécurisé</h2>
-          <div className="between responsive-stack-xs" style={{ marginBottom: '1rem', padding: '0.75rem', background: 'var(--surface-alt)', borderRadius: 10 }}>
+          <div className="between responsive-stack-xs" style={{ marginBottom: '1rem', padding: '0.85rem', background: 'var(--bg)', border: '1px solid var(--border)', borderRadius: 12 }}>
             <div>
               <div>Sous-total : {formatMoney(order.subtotal_cents, order.currency)}</div>
               {order.discount_cents > 0 && (
-                <div style={{ color: 'var(--success)' }}>Réduction promo : -{formatMoney(order.discount_cents, order.currency)}</div>
+                <div style={{ color: 'var(--coral-hover)', fontWeight: 600 }}>Réduction promo : -{formatMoney(order.discount_cents, order.currency)}</div>
               )}
             </div>
             <div className="checkout-total-box">
               <span className="muted">Total à payer</span>
-              <div style={{ fontSize: '1.4rem', fontWeight: 800 }}>{formatMoney(order.total_cents, order.currency)}</div>
+              <div style={{ fontSize: '1.4rem', fontWeight: 800, color: 'var(--navy)' }}>{formatMoney(order.total_cents, order.currency)}</div>
             </div>
           </div>
 
           <div className="grid grid-3" style={{ marginBottom: '1rem' }}>
             <button
               type="button"
-              className={`btn ${method === 'card' ? 'btn-primary' : 'btn-secondary'}`}
+              className={`btn ${method === 'card' ? 'btn-blue' : 'btn-secondary'}`}
               onClick={() => setMethod('card')}
             >
               <CreditCard size={16} /> Carte bancaire
             </button>
             <button
               type="button"
-              className={`btn ${method === 'mobile_money' ? 'btn-primary' : 'btn-secondary'}`}
+              className={`btn ${method === 'mobile_money' ? 'btn-blue' : 'btn-secondary'}`}
               onClick={() => setMethod('mobile_money')}
             >
               <Smartphone size={16} /> Mobile Money
             </button>
             <button
               type="button"
-              className={`btn ${method === 'onsite' ? 'btn-primary' : 'btn-secondary'}`}
+              className={`btn ${method === 'onsite' ? 'btn-blue' : 'btn-secondary'}`}
               onClick={() => setMethod('onsite')}
             >
               <Store size={16} /> Payer sur place
@@ -130,7 +130,7 @@ export default function CheckoutPage() {
           </div>
 
           <div className="row responsive-stack-xs">
-            <button type="button" className="btn btn-success" disabled={paying} onClick={() => handlePay(false)}>
+            <button type="button" className="btn btn-coral" disabled={paying} onClick={() => handlePay(false)}>
               <CheckCircle2 size={17} />
               {paying ? 'Traitement...' : `Confirmer le paiement (${formatMoney(order.total_cents, order.currency)})`}
             </button>

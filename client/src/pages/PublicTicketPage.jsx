@@ -103,7 +103,7 @@ export default function PublicTicketPage() {
           <h3 style={{ marginTop: 0 }}>Programme de l’événement</h3>
           <div className="grid" style={{ gap: '0.6rem' }}>
             {ticket.sessions.map((s) => (
-              <div key={s.id} style={{ padding: '0.75rem', borderRadius: 10, background: 'var(--surface-alt)' }}>
+              <div key={s.id} style={{ padding: '0.75rem', borderRadius: 10, background: 'var(--bg)', border: '1px solid var(--border)' }}>
                 <div className="between responsive-stack-xs">
                   <strong>{s.title}</strong>
                   <span className="badge badge-info">{s.room || 'Salle principale'}</span>

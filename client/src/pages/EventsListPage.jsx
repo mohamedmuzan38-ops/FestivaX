@@ -149,7 +149,7 @@ export default function EventsListPage() {
               <div className="event-card-body">
                 <div className="between">
                   <span className="badge badge-info">{ev.category}</span>
-                  <span className="badge badge-neutral">
+                  <span className={`badge ${ev.min_price_cents === 0 ? 'badge-success' : 'badge-coral'}`}>
                     {ev.min_price_cents === 0 ? 'Gratuit' : `Dès ${formatMoney(ev.min_price_cents)}`}
                   </span>
                 </div>
@@ -162,7 +162,7 @@ export default function EventsListPage() {
                   <span className="meta-item"><MapPin size={14} /> <span>{ev.location_name}</span></span>
                   <span className="meta-item"><Users size={14} /> <span>{ev.remaining_capacity} place(s) restante(s)</span></span>
                 </div>
-                <Link to={`/events/${ev.id}`} className="btn btn-primary" style={{ marginTop: '0.5rem' }}>
+                <Link to={`/events/${ev.id}`} className="btn btn-coral" style={{ marginTop: '0.5rem' }}>
                   Voir &amp; S’inscrire
                 </Link>
               </div>

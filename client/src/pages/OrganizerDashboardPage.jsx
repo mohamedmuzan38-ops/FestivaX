@@ -316,7 +316,7 @@ export default function OrganizerDashboardPage() {
     <div className="grid" style={{ gap: '1rem' }}>
       <div className="between responsive-stack-xs">
         <h1 style={{ margin: 0 }}>Espace Organisateur</h1>
-        <button type="button" className="btn btn-primary" onClick={() => setShowCreate(!showCreate)}>
+        <button type="button" className="btn btn-coral" onClick={() => setShowCreate(!showCreate)}>
           <Plus size={16} /> Créer un événement
         </button>
       </div>
@@ -382,7 +382,7 @@ export default function OrganizerDashboardPage() {
           </div>
 
           {/* Multi-category Ticket Builder */}
-          <div style={{ margin: '0.5rem 0 1rem', padding: '1rem', borderRadius: 12, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
+          <div style={{ margin: '0.5rem 0 1rem', padding: '1rem', borderRadius: 12, background: 'var(--bg)', border: '1px solid var(--border)' }}>
             <div className="between" style={{ marginBottom: '0.85rem' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '1.02rem' }}>
@@ -413,7 +413,7 @@ export default function OrganizerDashboardPage() {
                 </button>
                 <button
                   type="button"
-                  className="btn btn-primary btn-sm"
+                  className="btn btn-blue btn-sm"
                   onClick={() =>
                     setNewEvent((prev) => ({
                       ...prev,
@@ -480,7 +480,7 @@ export default function OrganizerDashboardPage() {
                       >
                         <option value="standard">🎫 Standard (Simple &amp; élégant)</option>
                         <option value="vip">⭐ VIP (Touche dorée)</option>
-                        <option value="vvip">👑 VVIP (Luxueux violet / noir)</option>
+                        <option value="vvip">👑 VVIP (Prestige Bleu nuit / Corail)</option>
                       </select>
                     </div>
                     <div className="field" style={{ marginBottom: '0.5rem' }}>
@@ -656,8 +656,8 @@ export default function OrganizerDashboardPage() {
                       textAlign: 'left',
                       padding: '0.85rem',
                       borderRadius: 11,
-                      border: isSelected ? '2px solid var(--primary)' : '1px solid var(--border)',
-                      background: isSelected ? 'var(--primary-soft)' : 'var(--surface)',
+                      border: isSelected ? '2px solid var(--blue-modern)' : '1px solid var(--border)',
+                      background: isSelected ? 'var(--blue-modern-soft)' : 'var(--surface)',
                       cursor: 'pointer',
                       fontFamily: 'inherit',
                       display: 'flex',
@@ -816,8 +816,8 @@ export default function OrganizerDashboardPage() {
                             <strong>{bt.name}</strong>
                             <span>{bt.quantity_sold} / {bt.quantity_total} ({formatMoney(bt.revenue_cents)})</span>
                           </div>
-                          <div style={{ height: 8, background: 'var(--surface-alt)', borderRadius: 99, overflow: 'hidden', marginTop: 4 }}>
-                            <div style={{ width: `${pct}%`, height: '100%', background: 'var(--primary)' }} />
+                          <div style={{ height: 8, background: 'var(--bg)', borderRadius: 99, overflow: 'hidden', marginTop: 4 }}>
+                            <div style={{ width: `${pct}%`, height: '100%', background: 'var(--blue-modern)' }} />
                           </div>
                         </div>
                       );
@@ -875,7 +875,7 @@ export default function OrganizerDashboardPage() {
                         >
                           <option value="standard">🎫 Standard</option>
                           <option value="vip">⭐ VIP (Doré)</option>
-                          <option value="vvip">👑 VVIP (Violet / Noir)</option>
+                          <option value="vvip">👑 VVIP (Bleu nuit / Corail)</option>
                         </select>
                       </div>
                       <div className="field">
@@ -1121,7 +1121,12 @@ export default function OrganizerDashboardPage() {
                     {promos.map((p) => (
                       <div key={p.id} className="between" style={{ padding: '0.5rem 0', borderBottom: '1px solid var(--border)' }}>
                         <strong><code>{p.code}</code></strong>
-                        <span>{p.discount_type === 'percent' ? `-${p.discount_value}%` : `-${formatMoney(p.discount_value)}`} · {p.used_count}/{p.max_uses}</span>
+                        <span className="row" style={{ gap: '0.45rem' }}>
+                          <span className="badge badge-coral">
+                            {p.discount_type === 'percent' ? `-${p.discount_value}%` : `-${formatMoney(p.discount_value)}`}
+                          </span>
+                          <span className="muted">{p.used_count}/{p.max_uses}</span>
+                        </span>
                       </div>
                     ))}
                   </div>

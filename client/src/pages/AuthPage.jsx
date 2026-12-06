@@ -55,7 +55,7 @@ function MiniQrSvg() {
     <svg width="46" height="46" viewBox="0 0 40 40" aria-hidden="true">
       <rect width="40" height="40" fill="#ffffff" />
       <path
-        fill="#1e1b4b"
+        fill="#123B5D"
         d="M2,2 h12 v12 h-12 z M5,5 v6 h6 v-6 z M7,7 h2 v2 h-2 z
            M26,2 h12 v12 h-12 z M29,5 v6 h6 v-6 z M31,7 h2 v2 h-2 z
            M2,26 h12 v12 h-12 z M5,29 v6 h6 v-6 z M7,31 h2 v2 h-2 z
@@ -285,25 +285,25 @@ export default function AuthPage() {
             >
               <defs>
                 <linearGradient id="stageBeam" x1="0%" y1="0%" x2="0%" y2="100%">
-                  <stop offset="0%" stopColor="rgba(167, 155, 255, 0.35)" />
-                  <stop offset="100%" stopColor="rgba(45, 28, 165, 0)" />
+                  <stop offset="0%" stopColor="rgba(147, 197, 253, 0.26)" />
+                  <stop offset="100%" stopColor="rgba(18, 59, 93, 0)" />
                 </linearGradient>
                 <linearGradient id="wavePurple" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#26178c" />
-                  <stop offset="100%" stopColor="#5230e8" />
+                  <stop offset="0%" stopColor="#123B5D" />
+                  <stop offset="100%" stopColor="#2878C8" />
                 </linearGradient>
               </defs>
 
               {/* Stage spotlights */}
               <polygon points="220,0 135,165 295,165" fill="url(#stageBeam)" />
               <polygon points="340,0 265,165 445,165" fill="url(#stageBeam)" />
-              <circle cx="245" cy="48" r="22" fill="rgba(196, 189, 255, 0.25)" />
-              <circle cx="355" cy="36" r="28" fill="rgba(196, 189, 255, 0.22)" />
+              <circle cx="245" cy="48" r="22" fill="rgba(242, 247, 252, 0.16)" />
+              <circle cx="355" cy="36" r="28" fill="rgba(255, 111, 97, 0.14)" />
 
               {/* Crowd & raised hands silhouettes */}
               <path
                 d="M150,185 L150,148 Q164,132 178,148 L184,116 L192,116 L194,146 Q208,132 222,146 L228,104 L236,104 L238,142 Q254,126 268,144 L276,96 L284,96 L286,140 Q302,124 318,142 L326,108 L334,108 L336,144 Q352,126 368,144 L376,102 L384,102 L388,144 Q405,126 422,144 L430,114 L438,114 L444,146 L460,142 L460,195 L150,195 Z"
-                fill="rgba(16, 10, 66, 0.56)"
+                fill="rgba(9, 27, 44, 0.56)"
               />
 
               {/* Bottom swooping diagonal wave */}
@@ -314,13 +314,13 @@ export default function AuthPage() {
               />
               <path
                 d="M0,126 C125,144 260,164 460,184 L460,195 L0,195 Z"
-                fill="#271894"
+                fill="#0D2B45"
               />
             </svg>
 
             <div className="fx-auth-ticket-stub" aria-hidden="true">
               <div className="fx-auth-ticket-label">
-                <Crown size={14} style={{ color: '#ec4899', marginBottom: 2 }} />
+                <Crown size={14} style={{ color: '#FF6F61', marginBottom: 2 }} />
                 <strong>TICKET</strong>
                 <span>QR CODE</span>
               </div>

@@ -159,7 +159,7 @@ export default function TicketCard({
               href={`/ticket/${ticket.share_token}`}
               target="_blank"
               rel="noreferrer"
-              style={{ fontSize: '0.76rem', fontWeight: 600, color: tier === 'vvip' ? '#c084fc' : 'var(--primary)', display: 'inline-flex', alignItems: 'center', gap: 3 }}
+              style={{ fontSize: '0.76rem', fontWeight: 600, color: tier === 'vvip' ? '#FF8A7E' : 'var(--coral-dark)', display: 'inline-flex', alignItems: 'center', gap: 3 }}
             >
               Ouvrir <ExternalLink size={11} />
             </a>

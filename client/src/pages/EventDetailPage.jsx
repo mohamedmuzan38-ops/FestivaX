@@ -294,7 +294,7 @@ export default function EventDetailPage() {
                     <ul className="tier-perks-list">
                       {perks.map((perk, idx) => (
                         <li key={idx}>
-                          <Check size={13} style={{ color: tier === 'vvip' ? '#c084fc' : tier === 'vip' ? '#d97706' : 'var(--success)', flexShrink: 0 }} />
+                          <Check size={13} style={{ color: tier === 'vvip' ? '#FF8A7E' : tier === 'vip' ? '#d97706' : 'var(--success)', flexShrink: 0 }} />
                           <span>{perk}</span>
                         </li>
                       ))}
@@ -361,7 +361,7 @@ export default function EventDetailPage() {
           })}
         </div>
 
-        <div style={{ padding: '0.9rem', borderRadius: 12, background: 'var(--surface-alt)', border: '1px solid var(--border)', marginBottom: '1rem' }}>
+        <div style={{ padding: '0.95rem', borderRadius: 12, background: 'var(--bg)', border: '1px solid var(--border)', marginBottom: '1rem' }}>
           <h3 style={{ margin: '0 0 0.75rem', fontSize: '0.98rem' }}>
             Informations de l’acheteur (payeur)
           </h3>
@@ -379,7 +379,7 @@ export default function EventDetailPage() {
               <PhoneInput value={buyerPhone} onChange={setBuyerPhone} />
             </div>
             <div className="field" style={{ marginBottom: 0 }}>
-              <label className="label"><Tag size={14} /> Code promo (optionnel)</label>
+              <label className="label"><Tag size={14} style={{ color: 'var(--coral)', verticalAlign: '-2px' }} /> Code promo (optionnel)</label>
               <input
                 className="input"
                 placeholder="Ex: EVT20"
@@ -410,7 +410,7 @@ export default function EventDetailPage() {
         )}
 
         {ticketHolders.length > 0 && (
-          <div style={{ marginBottom: '1.1rem', padding: '1rem', background: 'var(--surface-alt)', borderRadius: 12, border: '1px solid var(--border)' }}>
+          <div style={{ marginBottom: '1.1rem', padding: '1rem', background: 'var(--bg)', borderRadius: 12, border: '1px solid var(--border)' }}>
             <div className="between" style={{ marginBottom: '0.85rem' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '1rem' }}>
@@ -480,7 +480,7 @@ export default function EventDetailPage() {
                   </div>
 
                   {holder.mode === 'self' ? (
-                    <div style={{ padding: '0.65rem 0.75rem', borderRadius: 9, background: 'var(--surface-alt)', fontSize: '0.84rem' }}>
+                    <div style={{ padding: '0.65rem 0.75rem', borderRadius: 9, background: 'var(--bg)', border: '1px solid var(--border)', fontSize: '0.84rem' }}>
                       <div><strong>Titulaire :</strong> {buyerName || 'Acheteur'}</div>
                       <div className="muted">{buyerEmail || 'Votre adresse e-mail'} {buyerPhone ? `· ${buyerPhone}` : ''}</div>
                     </div>
@@ -559,7 +559,7 @@ export default function EventDetailPage() {
               Rejoindre la liste d’attente
             </button>
           ) : (
-            <button type="submit" className="btn btn-primary" disabled={submitting}>
+            <button type="submit" className="btn btn-coral" disabled={submitting}>
               <CheckCircle size={17} />
               {submitting ? 'Réservation...' : 'Réserver & Continuer'}
             </button>

@@ -214,7 +214,7 @@ export default function ScannerPage() {
           <h1 style={{ margin: 0, fontSize: '1.35rem' }}>Contrôle d’accès &amp; Scan QR</h1>
           <button
             type="button"
-            className={`btn btn-sm ${offlineMode ? 'btn-danger' : 'btn-secondary'}`}
+            className={`btn btn-sm ${offlineMode ? 'btn-coral' : 'btn-secondary'}`}
             onClick={() => setOfflineMode(!offlineMode)}
           >
             {offlineMode ? <WifiOff size={15} /> : <Wifi size={15} />}
@@ -245,7 +245,7 @@ export default function ScannerPage() {
           <button type="button" className="btn btn-secondary btn-sm" onClick={handleDownloadOfflineBundle}>
             Télécharger pack hors-ligne
           </button>
-          <button type="button" className="btn btn-primary btn-sm" onClick={handleSyncOffline}>
+          <button type="button" className="btn btn-blue btn-sm" onClick={handleSyncOffline}>
             <RefreshCw size={14} /> Synchroniser ({offlineQueueCount})
           </button>
         </div>

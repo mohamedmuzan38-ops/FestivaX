@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, Link } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import Navbar from './components/Navbar.jsx';
 import EventsListPage from './pages/EventsListPage.jsx';
@@ -62,6 +62,18 @@ function AppShell() {
           />
         </Routes>
       </main>
+      <footer className="footer">
+        <div className="footer-inner">
+          <span>
+            <strong style={{ color: '#FFFFFF' }}>FestivaX</strong> — Billetterie électronique &amp; gestion d’événements
+          </span>
+          <nav className="footer-links" aria-label="Pied de page">
+            <Link to="/" className="footer-link">Événements</Link>
+            <Link to="/tickets" className="footer-link">Mes billets</Link>
+            <Link to="/auth" className="footer-link">{user ? 'Mon compte' : 'Connexion / Inscription'}</Link>
+          </nav>
+        </div>
+      </footer>
     </div>
   );
 }
