@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Mail,
@@ -9,16 +9,13 @@ import {
   UserPlus,
   Building2,
   KeyRound,
-  Calendar,
-  Ticket,
-  QrCode,
   LogIn,
   ArrowRight,
-  Crown,
 } from 'lucide-react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import PhoneInput from '../components/PhoneInput.jsx';
+import { validateGuineaPhone } from '../utils/phone.js';
 
 const DEMO_ACCOUNTS = [
   { label: 'Participant', email: 'participant@evt.local', pass: 'Part123!' },
@@ -50,25 +47,20 @@ function FacebookIcon() {
   );
 }
 
-function MiniQrSvg() {
-  return (
-    <svg width="46" height="46" viewBox="0 0 40 40" aria-hidden="true">
-      <rect width="40" height="40" fill="#ffffff" />
-      <path
-        fill="#123B5D"
-        d="M2,2 h12 v12 h-12 z M5,5 v6 h6 v-6 z M7,7 h2 v2 h-2 z
-           M26,2 h12 v12 h-12 z M29,5 v6 h6 v-6 z M31,7 h2 v2 h-2 z
-           M2,26 h12 v12 h-12 z M5,29 v6 h6 v-6 z M7,31 h2 v2 h-2 z
-           M17,3 h3 v3 h-3 z M21,3 h2 v5 h-2 z M17,9 h3 v3 h-3 z
-           M3,17 h4 v3 h-4 z M9,17 h5 v2 h-5 z M16,15 h4 v4 h-4 z
-           M22,16 h3 v3 h-3 z M27,16 h4 v3 h-4 z M33,17 h4 v4 h-4 z
-           M16,22 h3 v5 h-3 z M21,21 h5 v3 h-5 z M28,22 h4 v4 h-4 z
-           M17,29 h4 v4 h-4 z M23,28 h3 v4 h-3 z M29,29 h4 v3 h-4 z
-           M22,34 h5 v4 h-5 z M30,34 h7 v4 h-7 z M35,27 h3 v5 h-3 z"
-      />
-    </svg>
-  );
-}
+const EMPTY_LOGIN_FORM = {
+  email: '',
+  password: '',
+};
+
+const EMPTY_REGISTER_FORM = {
+  name: '',
+  email: '',
+  phone: '',
+  password: '',
+  role: 'participant',
+  organizationName: '',
+  consentGdpr: true,
+};
 
 export default function AuthPage() {
   const { user, login, register, logout, refreshUser } = useAuth();
@@ -80,15 +72,9 @@ export default function AuthPage() {
   const [rememberMe, setRememberMe] = useState(true);
   const [showDemoPicker, setShowDemoPicker] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [form, setForm] = useState({
-    name: '',
-    email: '',
-    phone: '',
-    password: '',
-    role: 'participant',
-    organizationName: '',
-    consentGdpr: true,
-  });
+  const [loginForm, setLoginForm] = useState(EMPTY_LOGIN_FORM);
+  const [registerForm, setRegisterForm] = useState(EMPTY_REGISTER_FORM);
+  const [forgotEmail, setForgotEmail] = useState('');
   const [resetToken, setResetToken] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [profileName, setProfileName] = useState(user?.name || '');
@@ -96,18 +82,55 @@ export default function AuthPage() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
+  function clearAuthForms() {
+    setLoginForm(EMPTY_LOGIN_FORM);
+    setRegisterForm(EMPTY_REGISTER_FORM);
+    setForgotEmail('');
+    setResetToken('');
+    setNewPassword('');
+    setShowPassword(false);
+    setShowNewPassword(false);
+    setShowDemoPicker(false);
+  }
+
+  useEffect(() => {
+    if (user) {
+      setProfileName(user.name || '');
+      setProfilePhone(user.phone || '');
+      clearAuthForms();
+    } else {
+      setProfileName('');
+      setProfilePhone('');
+      clearAuthForms();
+    }
+  }, [user]);
+
   function switchMode(next) {
     setError('');
     setMessage('');
+    clearAuthForms();
     setMode(next);
   }
 
   async function handleLogin(e) {
     e.preventDefault();
     setError('');
+    const identifier = String(loginForm.email || '').trim();
+    if (!identifier.includes('@')) {
+      const phoneCheck = validateGuineaPhone(identifier, { required: true });
+      if (!phoneCheck.valid) {
+        setError(
+          /^[+\d\s().-]+$/.test(identifier)
+            ? phoneCheck.error
+            : 'Identifiant invalide : saisissez une adresse e-mail ou un numéro guinéen à 9 chiffres.'
+        );
+        return;
+      }
+    }
     setSubmitting(true);
     try {
-      const logged = await login(form.email, form.password);
+      const logged = await login(identifier, loginForm.password);
+      clearAuthForms();
       if (logged.role === 'organizer') navigate('/organizer');
       else if (logged.role === 'scanner') navigate('/scanner');
       else if (logged.role === 'admin') navigate('/admin');
@@ -122,9 +145,21 @@ export default function AuthPage() {
   async function handleRegister(e) {
     e.preventDefault();
     setError('');
+    const phoneCheck = validateGuineaPhone(registerForm.phone, {
+      required: true,
+      requiredMessage: 'Le numéro de téléphone guinéen est obligatoire (9 chiffres commençant par 6).',
+    });
+    if (!phoneCheck.valid) {
+      setError(phoneCheck.error);
+      return;
+    }
     setSubmitting(true);
     try {
-      const res = await register(form);
+      const res = await register({
+        ...registerForm,
+        phone: phoneCheck.normalized,
+      });
+      clearAuthForms();
       if (res.user.role === 'organizer') navigate('/organizer');
       else navigate('/');
     } catch (err) {
@@ -141,7 +176,7 @@ export default function AuthPage() {
     try {
       const res = await apiRequest('/api/auth/forgot-password', {
         method: 'POST',
-        body: { email: form.email },
+        body: { email: forgotEmail },
       });
       setMessage(
         res.resetTokenHint
@@ -162,6 +197,7 @@ export default function AuthPage() {
         method: 'POST',
         body: { token: resetToken, newPassword },
       });
+      clearAuthForms();
       setMessage(res.message);
       setMode('login');
     } catch (err) {
@@ -172,10 +208,18 @@ export default function AuthPage() {
   async function handleUpdateProfile(e) {
     e.preventDefault();
     setError('');
+    const phoneCheck = validateGuineaPhone(profilePhone, {
+      required: false,
+      existingPhone: user?.phone || '',
+    });
+    if (!phoneCheck.valid) {
+      setError(phoneCheck.error);
+      return;
+    }
     try {
       await apiRequest('/api/auth/me', {
         method: 'PATCH',
-        body: { name: profileName, phone: profilePhone },
+        body: { name: profileName, phone: phoneCheck.normalized },
       });
       await refreshUser();
       setMessage('Profil mis à jour.');
@@ -244,96 +288,7 @@ export default function AuthPage() {
       <span className="fx-auth-dots fx-auth-dots--br" aria-hidden="true" />
 
       <div className="fx-auth-card">
-        {/* Left Royal-Violet Brand Panel */}
-        <aside className="fx-auth-left">
-          <div className="fx-auth-left-top">
-            <div className="fx-auth-logo">
-              <img src="/logo-festivax.png" alt="FestivaX" />
-            </div>
-
-            <h1 className="fx-auth-welcome">
-              Bienvenue sur
-              <span className="fx-auth-welcome-brand">FestivaX !</span>
-            </h1>
-
-            <p className="fx-auth-lead">
-              Votre plateforme de gestion d’événements, d’inscriptions et de tickets QR.
-            </p>
-
-            <div className="fx-auth-steps">
-              <div className="fx-auth-step">
-                <span className="fx-auth-step-icon"><Calendar size={16} /></span>
-                <span>Découvrez des événements incroyables</span>
-              </div>
-              <div className="fx-auth-step">
-                <span className="fx-auth-step-icon"><Ticket size={16} /></span>
-                <span>Réservez votre place en un clic</span>
-              </div>
-              <div className="fx-auth-step">
-                <span className="fx-auth-step-icon"><QrCode size={16} /></span>
-                <span>Recevez votre ticket QR</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="fx-auth-scene">
-            <svg
-              viewBox="0 0 460 195"
-              preserveAspectRatio="none"
-              className="fx-auth-crowd-svg"
-              aria-hidden="true"
-            >
-              <defs>
-                <linearGradient id="stageBeam" x1="0%" y1="0%" x2="0%" y2="100%">
-                  <stop offset="0%" stopColor="rgba(147, 197, 253, 0.26)" />
-                  <stop offset="100%" stopColor="rgba(18, 59, 93, 0)" />
-                </linearGradient>
-                <linearGradient id="wavePurple" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#123B5D" />
-                  <stop offset="100%" stopColor="#2878C8" />
-                </linearGradient>
-              </defs>
-
-              {/* Stage spotlights */}
-              <polygon points="220,0 135,165 295,165" fill="url(#stageBeam)" />
-              <polygon points="340,0 265,165 445,165" fill="url(#stageBeam)" />
-              <circle cx="245" cy="48" r="22" fill="rgba(242, 247, 252, 0.16)" />
-              <circle cx="355" cy="36" r="28" fill="rgba(255, 111, 97, 0.14)" />
-
-              {/* Crowd & raised hands silhouettes */}
-              <path
-                d="M150,185 L150,148 Q164,132 178,148 L184,116 L192,116 L194,146 Q208,132 222,146 L228,104 L236,104 L238,142 Q254,126 268,144 L276,96 L284,96 L286,140 Q302,124 318,142 L326,108 L334,108 L336,144 Q352,126 368,144 L376,102 L384,102 L388,144 Q405,126 422,144 L430,114 L438,114 L444,146 L460,142 L460,195 L150,195 Z"
-                fill="rgba(9, 27, 44, 0.56)"
-              />
-
-              {/* Bottom swooping diagonal wave */}
-              <path
-                d="M0,104 C115,126 245,148 460,174 L460,195 L0,195 Z"
-                fill="url(#wavePurple)"
-                opacity="0.92"
-              />
-              <path
-                d="M0,126 C125,144 260,164 460,184 L460,195 L0,195 Z"
-                fill="#0D2B45"
-              />
-            </svg>
-
-            <div className="fx-auth-ticket-stub" aria-hidden="true">
-              <div className="fx-auth-ticket-label">
-                <Crown size={14} style={{ color: '#FF6F61', marginBottom: 2 }} />
-                <strong>TICKET</strong>
-                <span>QR CODE</span>
-              </div>
-              <MiniQrSvg />
-            </div>
-
-            <div className="fx-auth-quote">
-              Chaque événement mérite une expérience exceptionnelle.
-            </div>
-          </div>
-        </aside>
-
-        {/* Right Crisp White Form Panel */}
+        {/* Clean Centered White Form Card */}
         <section className="fx-auth-right">
           <div className="fx-auth-form-wrap">
             <div className="fx-auth-avatar" aria-hidden="true">
@@ -356,29 +311,33 @@ export default function AuthPage() {
 
             {mode === 'login' && (
               <>
-                <form onSubmit={handleLogin}>
+                <form key="login-form" onSubmit={handleLogin} autoComplete={rememberMe ? 'on' : 'off'}>
                   <div className="fx-auth-input-row">
                     <span className="fx-auth-input-icon"><Mail size={18} /></span>
                     <input
+                      id="login-email"
+                      name="loginEmail"
                       className="fx-auth-input"
-                      placeholder="Adresse e-mail ou nom d'utilisateur"
-                      autoComplete="username"
+                      placeholder="Adresse e-mail ou téléphone (6XX XX XX XX)"
+                      autoComplete={rememberMe ? 'username' : 'off'}
                       required
-                      value={form.email}
-                      onChange={(e) => setForm({ ...form, email: e.target.value })}
+                      value={loginForm.email}
+                      onChange={(e) => setLoginForm({ ...loginForm, email: e.target.value })}
                     />
                   </div>
 
                   <div className="fx-auth-input-row">
                     <span className="fx-auth-input-icon"><Lock size={18} /></span>
                     <input
+                      id="login-password"
+                      name="loginPassword"
                       type={showPassword ? 'text' : 'password'}
                       className="fx-auth-input fx-auth-input--pw"
                       placeholder="Mot de passe"
-                      autoComplete="current-password"
+                      autoComplete={rememberMe ? 'current-password' : 'off'}
                       required
-                      value={form.password}
-                      onChange={(e) => setForm({ ...form, password: e.target.value })}
+                      value={loginForm.password}
+                      onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
                     />
                     <button
                       type="button"
@@ -446,7 +405,7 @@ export default function AuthPage() {
                           key={d.label}
                           type="button"
                           className="fx-auth-demo-pill"
-                          onClick={() => setForm({ ...form, email: d.email, password: d.pass })}
+                          onClick={() => setLoginForm({ email: d.email, password: d.pass })}
                         >
                           {d.label}
                         </button>
@@ -474,64 +433,83 @@ export default function AuthPage() {
 
             {mode === 'register' && (
               <>
-                <form onSubmit={handleRegister}>
+                <form key="register-form" onSubmit={handleRegister} autoComplete="off">
                   <div className="fx-auth-input-row">
                     <span className="fx-auth-input-icon"><User size={18} /></span>
                     <input
+                      id="register-name"
+                      name="registerName"
                       className="fx-auth-input"
                       placeholder="Nom complet *"
+                      autoComplete="off"
                       required
-                      value={form.name}
-                      onChange={(e) => setForm({ ...form, name: e.target.value })}
+                      value={registerForm.name}
+                      onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })}
                     />
                   </div>
                   <div className="fx-auth-input-row">
                     <span className="fx-auth-input-icon"><Mail size={18} /></span>
                     <input
+                      id="register-email"
+                      name="registerEmail"
                       type="email"
                       className="fx-auth-input"
                       placeholder="Adresse e-mail *"
+                      autoComplete="off"
                       required
-                      value={form.email}
-                      onChange={(e) => setForm({ ...form, email: e.target.value })}
+                      value={registerForm.email}
+                      onChange={(e) => setRegisterForm({ ...registerForm, email: e.target.value })}
                     />
                   </div>
                   <PhoneInput
+                    id="register-phone"
+                    name="registerPhone"
+                    autoComplete="off"
                     variant="auth"
-                    value={form.phone}
-                    onChange={(val) => setForm({ ...form, phone: val })}
+                    required
+                    placeholder="Téléphone guinéen (620 00 00 00) *"
+                    value={registerForm.phone}
+                    onChange={(val) => setRegisterForm({ ...registerForm, phone: val })}
                   />
                   <div className="field" style={{ marginBottom: '0.9rem' }}>
                     <select
+                      id="register-role"
+                      name="registerRole"
                       className="select"
                       style={{ height: 44, borderRadius: 11 }}
-                      value={form.role}
-                      onChange={(e) => setForm({ ...form, role: e.target.value })}
+                      value={registerForm.role}
+                      onChange={(e) => setRegisterForm({ ...registerForm, role: e.target.value })}
                     >
                       <option value="participant">Participant</option>
                       <option value="organizer">Organisateur d’événements</option>
                     </select>
                   </div>
-                  {form.role === 'organizer' && (
+                  {registerForm.role === 'organizer' && (
                     <div className="fx-auth-input-row">
                       <span className="fx-auth-input-icon"><Building2 size={18} /></span>
                       <input
+                        id="register-org"
+                        name="registerOrganization"
                         className="fx-auth-input"
                         placeholder="Nom de l’organisation"
-                        value={form.organizationName}
-                        onChange={(e) => setForm({ ...form, organizationName: e.target.value })}
+                        autoComplete="off"
+                        value={registerForm.organizationName}
+                        onChange={(e) => setRegisterForm({ ...registerForm, organizationName: e.target.value })}
                       />
                     </div>
                   )}
                   <div className="fx-auth-input-row">
                     <span className="fx-auth-input-icon"><Lock size={18} /></span>
                     <input
+                      id="register-password"
+                      name="registerPassword"
                       type={showPassword ? 'text' : 'password'}
                       className="fx-auth-input fx-auth-input--pw"
                       placeholder="Mot de passe (6+ caractères) *"
+                      autoComplete="new-password"
                       required
-                      value={form.password}
-                      onChange={(e) => setForm({ ...form, password: e.target.value })}
+                      value={registerForm.password}
+                      onChange={(e) => setRegisterForm({ ...registerForm, password: e.target.value })}
                     />
                     <button
                       type="button"
@@ -547,8 +525,8 @@ export default function AuthPage() {
                     <input
                       type="checkbox"
                       style={{ marginTop: 3 }}
-                      checked={form.consentGdpr}
-                      onChange={(e) => setForm({ ...form, consentGdpr: e.target.checked })}
+                      checked={registerForm.consentGdpr}
+                      onChange={(e) => setRegisterForm({ ...registerForm, consentGdpr: e.target.checked })}
                       required
                     />
                     <span>J’accepte la politique de confidentialité et le traitement de mes données.</span>
@@ -578,16 +556,19 @@ export default function AuthPage() {
 
             {mode === 'forgot' && (
               <>
-                <form onSubmit={handleForgot} style={{ marginBottom: '1rem' }}>
+                <form key="forgot-form" onSubmit={handleForgot} autoComplete="off" style={{ marginBottom: '1rem' }}>
                   <div className="fx-auth-input-row">
                     <span className="fx-auth-input-icon"><Mail size={18} /></span>
                     <input
+                      id="forgot-email"
+                      name="forgotEmail"
                       type="email"
                       className="fx-auth-input"
                       placeholder="Votre adresse e-mail"
+                      autoComplete="off"
                       required
-                      value={form.email}
-                      onChange={(e) => setForm({ ...form, email: e.target.value })}
+                      value={forgotEmail}
+                      onChange={(e) => setForgotEmail(e.target.value)}
                     />
                   </div>
                   <button type="submit" className="btn btn-secondary" style={{ width: '100%', height: 42 }}>
@@ -595,12 +576,15 @@ export default function AuthPage() {
                   </button>
                 </form>
 
-                <form onSubmit={handleReset}>
+                <form key="reset-form" onSubmit={handleReset} autoComplete="off">
                   <div className="fx-auth-input-row">
                     <span className="fx-auth-input-icon"><KeyRound size={18} /></span>
                     <input
+                      id="reset-token"
+                      name="resetToken"
                       className="fx-auth-input"
                       placeholder="Code de réinitialisation"
+                      autoComplete="off"
                       required
                       value={resetToken}
                       onChange={(e) => setResetToken(e.target.value)}
@@ -609,9 +593,12 @@ export default function AuthPage() {
                   <div className="fx-auth-input-row">
                     <span className="fx-auth-input-icon"><Lock size={18} /></span>
                     <input
+                      id="reset-new-password"
+                      name="resetNewPassword"
                       type={showNewPassword ? 'text' : 'password'}
                       className="fx-auth-input fx-auth-input--pw"
                       placeholder="Nouveau mot de passe"
+                      autoComplete="new-password"
                       required
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}

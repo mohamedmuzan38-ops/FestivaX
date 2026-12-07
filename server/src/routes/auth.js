@@ -4,6 +4,7 @@ import { generateId, hashPassword, signJwt, verifyPassword } from '../utils/cryp
 import { requireAuth, createRateLimiter } from '../middleware/auth.js';
 import { logAudit } from '../services/auditService.js';
 import { sendNotification } from '../services/notificationService.js';
+import { validateGuineaPhone } from '../utils/phone.js';
 
 const router = express.Router();
 const authLimiter = createRateLimiter({ windowMs: 60_000, max: 30 });
@@ -12,6 +13,13 @@ router.post('/register', authLimiter, async (req, res) => {
   const { name, email, phone = '', password, role = 'participant', organizationName, consentGdpr = true } = req.body || {};
   if (!name || !email || !password) {
     return res.status(400).json({ error: 'Nom, e-mail et mot de passe requis.' });
+  }
+  const phoneCheck = validateGuineaPhone(phone, {
+    required: true,
+    requiredMessage: 'Un numéro de téléphone guinéen valide (9 chiffres commençant par 6) est obligatoire.',
+  });
+  if (!phoneCheck.valid) {
+    return res.status(400).json({ error: phoneCheck.error });
   }
   if (String(password).length < 6) {
     return res.status(400).json({ error: 'Le mot de passe doit contenir au moins 6 caractères.' });
@@ -39,7 +47,7 @@ router.post('/register', authLimiter, async (req, res) => {
         userId,
         String(name).trim(),
         normalizedEmail,
-        String(phone).trim(),
+        phoneCheck.normalized,
         hashPassword(password),
         assignedRole,
         verificationCode,
@@ -107,11 +115,22 @@ router.post('/login', authLimiter, async (req, res) => {
     return res.status(400).json({ error: 'Identifiant et mot de passe requis.' });
   }
   const db = getDb();
-  const identifier = String(email).trim().toLowerCase();
-  const user = await db.queryOne(
-    'SELECT * FROM users WHERE LOWER(email) = $1 OR phone = $2',
-    [identifier, String(email).trim()]
-  );
+  const rawIdentifier = String(email).trim();
+  let user;
+  if (rawIdentifier.includes('@')) {
+    user = await db.queryOne('SELECT * FROM users WHERE LOWER(email) = $1', [
+      rawIdentifier.toLowerCase(),
+    ]);
+  } else {
+    const phoneCheck = validateGuineaPhone(rawIdentifier, { required: true });
+    if (!phoneCheck.valid) {
+      return res.status(400).json({ error: phoneCheck.error });
+    }
+    user = await db.queryOne(
+      "SELECT * FROM users WHERE phone = $1 OR REPLACE(REPLACE(phone, ' ', ''), '-', '') IN ($2, $3)",
+      [phoneCheck.normalized, `+224${phoneCheck.digits}`, phoneCheck.digits]
+    );
+  }
   if (!user || !verifyPassword(password, user.password_hash)) {
     return res.status(401).json({ error: 'Identifiants incorrects.' });
   }
@@ -204,10 +223,21 @@ router.get('/me', requireAuth, (req, res) => {
 
 router.patch('/me', requireAuth, async (req, res) => {
   const { name, phone } = req.body || {};
+  let normalizedPhone = null;
+  if (phone !== undefined) {
+    const phoneCheck = validateGuineaPhone(phone, {
+      required: false,
+      existingPhone: req.user.phone || '',
+    });
+    if (!phoneCheck.valid) {
+      return res.status(400).json({ error: phoneCheck.error });
+    }
+    normalizedPhone = phoneCheck.normalized;
+  }
   const db = getDb();
   await db.execute(
     'UPDATE users SET name = COALESCE($1, name), phone = COALESCE($2, phone) WHERE id = $3',
-    [name ? String(name).trim() : null, phone !== undefined ? String(phone).trim() : null, req.user.id]
+    [name ? String(name).trim() : null, normalizedPhone, req.user.id]
   );
   const updated = await db.queryOne(
     'SELECT id, name, email, phone, role, status, email_verified FROM users WHERE id = $1',

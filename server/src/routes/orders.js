@@ -6,6 +6,7 @@ import { getEventAccess, optionalAuth, requireAuth } from '../middleware/auth.js
 import { releaseExpiredReservations } from '../services/reservationService.js';
 import { notifyWaitlistIfAvailable, sendNotification } from '../services/notificationService.js';
 import { logAudit } from '../services/auditService.js';
+import { validateGuineaPhone } from '../utils/phone.js';
 
 const router = express.Router();
 
@@ -88,6 +89,15 @@ router.post('/reserve', optionalAuth, async (req, res) => {
     return res.status(400).json({ error: 'Nom et e-mail obligatoires pour l’inscription.' });
   }
 
+  const buyerPhoneCheck = validateGuineaPhone(buyerPhone, {
+    required: false,
+    existingPhone: req.user?.phone || '',
+  });
+  if (!buyerPhoneCheck.valid) {
+    return res.status(400).json({ error: buyerPhoneCheck.error });
+  }
+  const normalizedBuyerPhone = buyerPhoneCheck.normalized;
+
   const db = getDb();
   await releaseExpiredReservations(db, eventId);
 
@@ -135,7 +145,7 @@ router.post('/reserve', optionalAuth, async (req, res) => {
           : Array.from({ length: Number(item.quantity || 1) }, () => ({
               name: finalName,
               email: finalEmail,
-              phone: buyerPhone,
+              phone: normalizedBuyerPhone,
             }));
 
         const qty = attendeesList.length;
@@ -159,9 +169,17 @@ router.post('/reserve', optionalAuth, async (req, res) => {
           const attEmail = isGift
             ? String(att.email || '').trim().toLowerCase()
             : String(att.email || finalEmail).trim().toLowerCase();
-          const attPhone = isGift
+          const rawAttPhone = isGift
             ? String(att.phone || '').trim()
-            : String(att.phone || buyerPhone || '').trim();
+            : String(att.phone || normalizedBuyerPhone || '').trim();
+          const attPhoneCheck = validateGuineaPhone(rawAttPhone, {
+            required: false,
+            existingPhone: req.user?.phone || '',
+          });
+          if (!attPhoneCheck.valid) {
+            throw Object.assign(new Error(attPhoneCheck.error), { status: 400 });
+          }
+          const attPhone = attPhoneCheck.normalized;
           if (isGift && !attPhone && !attEmail) {
             throw Object.assign(new Error('Indiquez au moins un numéro de téléphone ou un e-mail pour le bénéficiaire.'), { status: 400 });
           }
@@ -258,7 +276,7 @@ router.post('/reserve', optionalAuth, async (req, res) => {
           req.user?.id || null,
           finalName,
           finalEmail,
-          buyerPhone,
+          normalizedBuyerPhone,
           req.user ? 0 : 1,
           promoRow?.id || null,
           discountCents,
@@ -568,6 +586,13 @@ router.post('/waitlist', optionalAuth, async (req, res) => {
   if (!eventId || !(name || req.user?.name) || !(email || req.user?.email)) {
     return res.status(400).json({ error: 'Événement, nom et e-mail requis.' });
   }
+  const phoneCheck = validateGuineaPhone(phone, {
+    required: false,
+    existingPhone: req.user?.phone || '',
+  });
+  if (!phoneCheck.valid) {
+    return res.status(400).json({ error: phoneCheck.error });
+  }
   const db = getDb();
   const id = generateId('wl');
   await db.execute(
@@ -581,7 +606,7 @@ router.post('/waitlist', optionalAuth, async (req, res) => {
       ticketTypeId,
       (name || req.user.name).trim(),
       (email || req.user.email).trim().toLowerCase(),
-      phone,
+      phoneCheck.normalized,
       Number(quantity),
     ]
   );

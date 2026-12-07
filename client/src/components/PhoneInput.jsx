@@ -1,4 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
+import {
+  GUINEA_DIAL_CODE,
+  GUINEA_PHONE_ERROR,
+  GUINEA_PHONE_REQUIRED_ERROR,
+  formatGuineaLocalDigits,
+  isLegacyForeignPhone,
+} from '../utils/phone.js';
 
 const GUINEA = {
   code: 'GN',
@@ -26,10 +33,16 @@ export function GuineaFlag() {
 function extractLocalNumber(raw) {
   const str = String(raw || '').trim();
   if (!str) return '';
-  if (str.startsWith(GUINEA.dial)) {
-    return str.slice(GUINEA.dial.length).trim();
+  if (str.startsWith(GUINEA_DIAL_CODE)) {
+    const rest = str.slice(GUINEA_DIAL_CODE.length).trim();
+    const digits = rest.replace(/\D/g, '').slice(0, 9);
+    return digits ? formatGuineaLocalDigits(digits) : '';
   }
-  return str;
+  if (isLegacyForeignPhone(str)) {
+    return str;
+  }
+  const digits = str.replace(/\D/g, '').slice(0, 9);
+  return digits ? formatGuineaLocalDigits(digits) : '';
 }
 
 export default function PhoneInput({
@@ -37,17 +50,53 @@ export default function PhoneInput({
   onChange,
   required = false,
   id,
+  name,
+  autoComplete,
   variant = 'default',
   placeholder,
 }) {
+  const inputRef = useRef(null);
   const localNumber = useMemo(() => extractLocalNumber(value), [value]);
+  const legacyForeign = useMemo(() => isLegacyForeignPhone(value), [value]);
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    if (legacyForeign && !required) {
+      el.setCustomValidity('');
+      return;
+    }
+    const digits = localNumber.replace(/\D/g, '');
+    if (!digits) {
+      el.setCustomValidity(required ? GUINEA_PHONE_REQUIRED_ERROR : '');
+      return;
+    }
+    if (!/^6\d{8}$/.test(digits)) {
+      el.setCustomValidity(GUINEA_PHONE_ERROR);
+      return;
+    }
+    el.setCustomValidity('');
+  }, [localNumber, legacyForeign, required]);
 
   function handleLocalChange(e) {
-    const cleaned = e.target.value;
-    if (!cleaned.trim()) {
+    let raw = e.target.value;
+    const trimmed = raw.trim();
+    if (trimmed.startsWith(GUINEA_DIAL_CODE)) {
+      raw = trimmed.slice(GUINEA_DIAL_CODE.length);
+    } else if (trimmed.startsWith('00224')) {
+      raw = trimmed.slice(5);
+    }
+
+    let digits = raw.replace(/\D/g, '');
+    if (digits.startsWith('224') && digits.length > 9) {
+      digits = digits.slice(3);
+    }
+    digits = digits.slice(0, 9);
+
+    if (!digits) {
       onChange?.('');
     } else {
-      onChange?.(`${GUINEA.dial} ${cleaned.trimStart()}`);
+      onChange?.(`${GUINEA_DIAL_CODE} ${formatGuineaLocalDigits(digits)}`);
     }
   }
 
@@ -58,8 +107,13 @@ export default function PhoneInput({
         <span className="phone-dial">{GUINEA.dial}</span>
       </div>
       <input
+        ref={inputRef}
         id={id}
+        name={name}
         type="tel"
+        inputMode="numeric"
+        maxLength={12}
+        autoComplete={autoComplete}
         className="phone-number-input"
         required={required}
         placeholder={placeholder || GUINEA.placeholder}

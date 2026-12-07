@@ -3,12 +3,14 @@ import { useParams, Link } from 'react-router-dom';
 import { Calendar, Clock, MapPin, ShieldCheck, Gift, User, Download, ArrowLeft } from 'lucide-react';
 import { apiRequest, formatDate } from '../api/client.js';
 import TicketCard from '../components/TicketCard.jsx';
+import PosterModal, { ClickablePoster } from '../components/PosterModal.jsx';
 
 export default function PublicTicketPage() {
   const { shareToken } = useParams();
   const [ticket, setTicket] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [activePoster, setActivePoster] = useState(null);
 
   useEffect(() => {
     setLoading(true);
@@ -73,10 +75,11 @@ export default function PublicTicketPage() {
 
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         {ticket.banner_url && (
-          <img
+          <ClickablePoster
             src={ticket.banner_url}
             alt={ticket.event_title}
             className="public-ticket-banner"
+            onOpen={setActivePoster}
           />
         )}
         <div style={{ padding: '1.25rem' }}>
@@ -116,6 +119,12 @@ export default function PublicTicketPage() {
           </div>
         </div>
       )}
+
+      <PosterModal
+        src={activePoster?.src}
+        title={activePoster?.title}
+        onClose={() => setActivePoster(null)}
+      />
     </div>
   );
 }

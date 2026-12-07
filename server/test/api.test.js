@@ -592,3 +592,85 @@ test('Achat pour un tiers (sans compte, e-mail facultatif), achat mixte, lien s�
   });
   assert.equal(scan2.data.result, 'already_used');
 });
+
+test('Validation stricte du numéro guinéen (+224, 9 chiffres commençant par 6)', async () => {
+  const uniqueEmail = `guinee-${Date.now()}@test.local`;
+
+  // Refus des numéros incomplets ou non conformes à l'inscription
+  for (const invalidPhone of ['', '612', '+224 612', '520 11 22 33', '620 11 22 33 99', '0620112233']) {
+    const badReg = await api('/api/auth/register', {
+      method: 'POST',
+      body: {
+        name: 'Test Guinée',
+        email: uniqueEmail,
+        phone: invalidPhone,
+        password: 'password123',
+      },
+    });
+    assert.equal(badReg.status, 400, `Le numéro "${invalidPhone}" aurait dû être refusé`);
+  }
+
+  // Inscription acceptée avec un numéro guinéen à 9 chiffres commençant par 6
+  const goodReg = await api('/api/auth/register', {
+    method: 'POST',
+    body: {
+      name: 'Mariama Diallo',
+      email: uniqueEmail,
+      phone: '620123456',
+      password: 'password123',
+    },
+  });
+  assert.equal(goodReg.status, 201);
+  assert.equal(goodReg.data.user.phone, '+224 620 12 34 56');
+  const userToken = goodReg.data.token;
+
+  // Connexion bloquée si on saisit un numéro incomplet (ex: 612)
+  const badLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: '612', password: 'password123' },
+  });
+  assert.equal(badLogin.status, 400);
+
+  // Connexion acceptée avec les 9 chiffres locaux ou avec +224
+  const loginLocal = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: '620123456', password: 'password123' },
+  });
+  assert.equal(loginLocal.status, 200);
+
+  const loginIntl = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: '+224 620 12 34 56', password: 'password123' },
+  });
+  assert.equal(loginIntl.status, 200);
+
+  // Mise à jour profil : refuse 612, accepte et formate un numéro valide
+  const badPatch = await api('/api/auth/me', {
+    method: 'PATCH',
+    token: userToken,
+    body: { name: 'Mariama Diallo', phone: '+224 612' },
+  });
+  assert.equal(badPatch.status, 400);
+
+  const goodPatch = await api('/api/auth/me', {
+    method: 'PATCH',
+    token: userToken,
+    body: { name: 'Mariama Diallo', phone: '621000001' },
+  });
+  assert.equal(goodPatch.status, 200);
+  assert.equal(goodPatch.data.user.phone, '+224 621 00 00 01');
+
+  // Réservation refusée si buyerPhone ou phone du bénéficiaire est incomplet
+  const badOrder = await api('/api/orders/reserve', {
+    method: 'POST',
+    token: userToken,
+    body: {
+      eventId: 'evt-future-conf',
+      buyerName: 'Mariama Diallo',
+      buyerEmail: uniqueEmail,
+      buyerPhone: '+224 612',
+      items: [{ ticketTypeId: 'tt-future-std', quantity: 1 }],
+    },
+  });
+  assert.equal(badOrder.status, 400);
+});

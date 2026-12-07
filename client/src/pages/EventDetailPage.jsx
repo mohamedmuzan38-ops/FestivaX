@@ -4,6 +4,8 @@ import { Calendar, MapPin, Clock, Tag, Users, CheckCircle, Check, Crown, Star, T
 import { apiRequest, formatDate, formatMoney } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import PhoneInput from '../components/PhoneInput.jsx';
+import { validateGuineaPhone } from '../utils/phone.js';
+import PosterModal, { ClickablePoster } from '../components/PosterModal.jsx';
 import { TICKET_TIERS, resolveTicketTier } from '../utils/ticketTiers.js';
 
 export default function EventDetailPage() {
@@ -25,6 +27,7 @@ export default function EventDetailPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const [waitlistMsg, setWaitlistMsg] = useState('');
+  const [activePoster, setActivePoster] = useState(null);
 
   useEffect(() => {
     if (user) {
@@ -123,6 +126,15 @@ export default function EventDetailPage() {
       return;
     }
 
+    const buyerPhoneCheck = validateGuineaPhone(buyerPhone, {
+      required: false,
+      existingPhone: user?.phone || '',
+    });
+    if (!buyerPhoneCheck.valid) {
+      setError(buyerPhoneCheck.error);
+      return;
+    }
+
     for (const holder of ticketHolders) {
       if (holder.mode === 'other') {
         if (!holder.name.trim()) {
@@ -132,6 +144,13 @@ export default function EventDetailPage() {
         if (!holder.phone.trim() && !holder.email.trim()) {
           setError(`Renseignez le téléphone (ou l’e-mail) du bénéficiaire "${holder.name}".`);
           return;
+        }
+        if (holder.phone.trim()) {
+          const holderPhoneCheck = validateGuineaPhone(holder.phone, { required: false });
+          if (!holderPhoneCheck.valid) {
+            setError(`Bénéficiaire "${holder.name}" : ${holderPhoneCheck.error}`);
+            return;
+          }
         }
       }
     }
@@ -195,10 +214,18 @@ export default function EventDetailPage() {
       setError('Renseignez votre nom et e-mail pour rejoindre la liste d’attente.');
       return;
     }
+    const phoneCheck = validateGuineaPhone(buyerPhone, {
+      required: false,
+      existingPhone: user?.phone || '',
+    });
+    if (!phoneCheck.valid) {
+      setError(phoneCheck.error);
+      return;
+    }
     try {
       await apiRequest('/api/orders/waitlist', {
         method: 'POST',
-        body: { eventId: event.id, name: buyerName, email: buyerEmail, phone: buyerPhone, quantity: 1 },
+        body: { eventId: event.id, name: buyerName, email: buyerEmail, phone: phoneCheck.normalized, quantity: 1 },
       });
       setWaitlistMsg('Vous êtes inscrit(e) sur la liste d’attente. Vous serez notifié(e) dès qu’une place se libère.');
     } catch (err) {
@@ -210,7 +237,12 @@ export default function EventDetailPage() {
     <div className="grid" style={{ gap: '1.25rem' }}>
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
         {event.banner_url && (
-          <img src={event.banner_url} alt={event.title} className="event-detail-banner" />
+          <ClickablePoster
+            src={event.banner_url}
+            alt={event.title}
+            className="event-detail-banner"
+            onOpen={setActivePoster}
+          />
         )}
         <div style={{ padding: '1.25rem' }}>
           <div className="row" style={{ marginBottom: '0.5rem' }}>
@@ -569,6 +601,12 @@ export default function EventDetailPage() {
           Politique d’annulation : {event.refund_policy}
         </p>
       </form>
+
+      <PosterModal
+        src={activePoster?.src}
+        title={activePoster?.title}
+        onClose={() => setActivePoster(null)}
+      />
     </div>
   );
 }

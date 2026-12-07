@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Search, MapPin, Calendar, Users } from 'lucide-react';
 import { apiRequest, formatDate, formatMoney } from '../api/client.js';
+import PosterModal, { ClickablePoster } from '../components/PosterModal.jsx';
 
 const CATEGORIES = ['', 'Conférence', 'Concert', 'Formation', 'Séminaire', 'Soirée', 'Associatif'];
 
@@ -9,6 +10,7 @@ export default function EventsListPage() {
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState({ q: '', category: '', location: '', priceType: '' });
+  const [activePoster, setActivePoster] = useState(null);
 
   async function loadEvents(activeFilters = filters) {
     setLoading(true);
@@ -142,7 +144,12 @@ export default function EventsListPage() {
           {events.map((ev) => (
             <article key={ev.id} className="card event-card">
               {ev.banner_url ? (
-                <img src={ev.banner_url} alt={ev.title} className="event-banner" />
+                <ClickablePoster
+                  src={ev.banner_url}
+                  alt={ev.title}
+                  className="event-banner"
+                  onOpen={setActivePoster}
+                />
               ) : (
                 <div className="event-banner" />
               )}
@@ -170,6 +177,12 @@ export default function EventsListPage() {
           ))}
         </div>
       )}
+
+      <PosterModal
+        src={activePoster?.src}
+        title={activePoster?.title}
+        onClose={() => setActivePoster(null)}
+      />
     </div>
   );
 }

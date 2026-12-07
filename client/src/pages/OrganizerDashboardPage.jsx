@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Plus, Copy, Download, Send, Users, CheckCircle, Ban, RefreshCw, Image as ImageIcon, Trash2, Ticket, Calendar, MapPin, ExternalLink } from 'lucide-react';
 import { apiRequest, formatDate, formatMoney, getToken } from '../api/client.js';
 import StatusBadge from '../components/StatusBadge.jsx';
+import PosterModal, { ClickablePoster } from '../components/PosterModal.jsx';
 import { TICKET_TIERS } from '../utils/ticketTiers.js';
 
 function createTicketCategory(tier = 'standard', overrides = {}) {
@@ -29,6 +30,7 @@ export default function OrganizerDashboardPage() {
   const [tab, setTab] = useState('overview');
   const [showCreate, setShowCreate] = useState(false);
   const [uploadingBanner, setUploadingBanner] = useState(false);
+  const [activePoster, setActivePoster] = useState(null);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
@@ -596,10 +598,12 @@ export default function OrganizerDashboardPage() {
             </div>
             {newEvent.banner_url && (
               <div style={{ marginTop: '0.6rem' }}>
-                <img
+                <ClickablePoster
                   src={newEvent.banner_url}
-                  alt="Aperçu de l’affiche"
-                  style={{ maxHeight: 160, maxWidth: '100%', borderRadius: 10, border: '1px solid var(--border)', objectFit: 'cover' }}
+                  alt={newEvent.title || 'Aperçu de l’affiche'}
+                  showHint={false}
+                  imgStyle={{ maxHeight: 160, maxWidth: '100%', width: 'auto', height: 'auto', borderRadius: 10, border: '1px solid var(--border)', objectFit: 'cover' }}
+                  onOpen={setActivePoster}
                 />
                 <div>
                   <button
@@ -747,12 +751,14 @@ export default function OrganizerDashboardPage() {
             </div>
             {currentEvent.banner_url && (
               <div className="row" style={{ marginTop: '0.75rem', paddingTop: '0.75rem', borderTop: '1px solid var(--border)' }}>
-                <img
+                <ClickablePoster
                   src={currentEvent.banner_url}
                   alt={currentEvent.title}
-                  style={{ height: 64, width: 110, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border)' }}
+                  showHint={false}
+                  imgStyle={{ height: 64, width: 110, objectFit: 'cover', borderRadius: 8, border: '1px solid var(--border)' }}
+                  onOpen={setActivePoster}
                 />
-                <span className="muted">Affiche actuelle de l’événement</span>
+                <span className="muted">Affiche actuelle de l’événement (cliquer pour agrandir)</span>
               </div>
             )}
           </div>
@@ -1217,6 +1223,12 @@ export default function OrganizerDashboardPage() {
           )}
         </>
       )}
+
+      <PosterModal
+        src={activePoster?.src}
+        title={activePoster?.title}
+        onClose={() => setActivePoster(null)}
+      />
     </div>
   );
 }

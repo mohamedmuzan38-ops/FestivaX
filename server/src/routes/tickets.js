@@ -5,6 +5,7 @@ import { generateTicketPdfBuffer } from '../utils/pdf.js';
 import { getEventAccess, optionalAuth, requireAuth } from '../middleware/auth.js';
 import { sendNotification } from '../services/notificationService.js';
 import { logAudit } from '../services/auditService.js';
+import { validateGuineaPhone } from '../utils/phone.js';
 
 const router = express.Router();
 
@@ -177,6 +178,10 @@ router.post('/:id/transfer', requireAuth, async (req, res) => {
   if (!attendeeName || !attendeeEmail) {
     return res.status(400).json({ error: 'Nom et e-mail du nouveau titulaire requis.' });
   }
+  const phoneCheck = validateGuineaPhone(attendeePhone, { required: false });
+  if (!phoneCheck.valid) {
+    return res.status(400).json({ error: phoneCheck.error });
+  }
   const db = getDb();
   const ticket = await loadTicketDetails(db, req.params.id);
   if (!ticket) return res.status(404).json({ error: 'Ticket introuvable.' });
@@ -204,7 +209,7 @@ router.post('/:id/transfer', requireAuth, async (req, res) => {
         SET attendee_name = $1, attendee_email = $2, attendee_phone = $3, qr_token = $4
         WHERE id = $5
       `,
-      [String(attendeeName).trim(), newEmail, attendeePhone, newQrToken, ticket.id]
+      [String(attendeeName).trim(), newEmail, phoneCheck.normalized, newQrToken, ticket.id]
     );
 
     await sendNotification(tx, {
