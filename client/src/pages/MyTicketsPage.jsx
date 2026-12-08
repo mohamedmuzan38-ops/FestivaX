@@ -56,7 +56,7 @@ export default function MyTicketsPage() {
     setMessage('');
     try {
       const res = await apiRequest(`/api/tickets/${ticketId}/resend`, { method: 'POST' });
-      setMessage(`Billet renvoyé à ${res.email}.`);
+      setMessage(res.message || `Billet renvoyé à ${res.email}.`);
     } catch (err) {
       setError(err.message);
     }
@@ -175,6 +175,7 @@ export default function MyTicketsPage() {
             <TicketCard
               key={t.id}
               ticket={t}
+              currentUser={user}
               canTransfer={Boolean(user)}
               onResend={handleResend}
               onTransfer={(id) => setTransferTarget(id)}

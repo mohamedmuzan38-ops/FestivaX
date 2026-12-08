@@ -4,25 +4,12 @@ import { generateQrToken } from '../utils/crypto.js';
 import { generateTicketPdfBuffer } from '../utils/pdf.js';
 import { getEventAccess, optionalAuth, requireAuth } from '../middleware/auth.js';
 import { sendNotification } from '../services/notificationService.js';
+import { dispatchTicketDelivery, resolvePublicOrigin } from '../services/deliveryService.js';
 import { logAudit } from '../services/auditService.js';
 import { validateGuineaPhone } from '../utils/phone.js';
+import { ATTENDEE_IS_REGISTERED_SQL, parseTicketRow } from '../utils/ticketHelpers.js';
 
 const router = express.Router();
-
-function parseTicketRow(row) {
-  if (!row) return row;
-  let perks = [];
-  try {
-    perks = JSON.parse(row.ticket_perks_json || '[]');
-  } catch {
-    perks = [];
-  }
-  return {
-    ...row,
-    ticket_tier: row.ticket_tier || 'standard',
-    ticket_perks: Array.isArray(perks) ? perks : [],
-  };
-}
 
 async function loadTicketDetails(db, ticketId) {
   const row = await db.queryOne(
@@ -30,7 +17,8 @@ async function loadTicketDetails(db, ticketId) {
       SELECT t.*, tt.name AS ticket_type_name, tt.tier AS ticket_tier,
         tt.description AS ticket_description, tt.perks_json AS ticket_perks_json, tt.price_cents,
         e.title AS event_title, e.start_at AS event_start_at, e.end_at AS event_end_at,
-        e.location_name, e.address, o.order_number, o.buyer_email, o.user_id
+        e.location_name, e.address, o.order_number, o.buyer_email, o.user_id,
+        ${ATTENDEE_IS_REGISTERED_SQL}
       FROM tickets t
       JOIN ticket_types tt ON tt.id = t.ticket_type_id
       JOIN events e ON e.id = t.event_id
@@ -44,20 +32,25 @@ async function loadTicketDetails(db, ticketId) {
 
 router.get('/mine', requireAuth, async (req, res) => {
   const db = getDb();
+  const userCompactPhone = String(req.user.phone || '').replace(/[\s-]+/g, '');
   const rows = await db.queryAll(
     `
       SELECT t.*, tt.name AS ticket_type_name, tt.tier AS ticket_tier,
         tt.description AS ticket_description, tt.perks_json AS ticket_perks_json, tt.price_cents,
         e.title AS event_title, e.start_at AS event_start_at, e.end_at AS event_end_at,
-        e.location_name, e.address, o.order_number, o.status AS order_status, o.buyer_name
+        e.location_name, e.address, o.order_number, o.status AS order_status, o.buyer_name,
+        ${ATTENDEE_IS_REGISTERED_SQL}
       FROM tickets t
       JOIN ticket_types tt ON tt.id = t.ticket_type_id
       JOIN events e ON e.id = t.event_id
       JOIN orders o ON o.id = t.order_id
-      WHERE o.user_id = $1 OR LOWER(t.attendee_email) = $2 OR LOWER(o.buyer_email) = $2
+      WHERE o.user_id = $1
+         OR LOWER(t.attendee_email) = $2
+         OR LOWER(o.buyer_email) = $2
+         OR ($3 <> '' AND COALESCE(t.attendee_phone, '') <> '' AND REPLACE(REPLACE(t.attendee_phone, ' ', ''), '-', '') = $3)
       ORDER BY e.start_at ASC, t.created_at DESC
     `,
-    [req.user.id, req.user.email.toLowerCase()]
+    [req.user.id, req.user.email.toLowerCase(), userCompactPhone]
   );
   res.json({ tickets: rows.map(parseTicketRow) });
 });
@@ -73,7 +66,8 @@ router.get('/lookup', async (req, res) => {
       SELECT t.*, tt.name AS ticket_type_name, tt.tier AS ticket_tier,
         tt.description AS ticket_description, tt.perks_json AS ticket_perks_json, tt.price_cents,
         e.title AS event_title, e.start_at AS event_start_at, e.end_at AS event_end_at,
-        e.location_name, e.address, o.order_number, o.buyer_name
+        e.location_name, e.address, o.order_number, o.buyer_name,
+        ${ATTENDEE_IS_REGISTERED_SQL}
       FROM tickets t
       JOIN ticket_types tt ON tt.id = t.ticket_type_id
       JOIN events e ON e.id = t.event_id
@@ -161,16 +155,37 @@ router.post('/:id/resend', optionalAuth, async (req, res) => {
   const ticket = await loadTicketDetails(db, req.params.id);
   if (!ticket) return res.status(404).json({ error: 'Ticket introuvable.' });
 
+  const targetEmail = ticket.attendee_email || ticket.buyer_email || '';
   await sendNotification(db, {
     eventId: ticket.event_id,
     userId: ticket.user_id,
-    recipientEmail: ticket.attendee_email,
+    recipientEmail: targetEmail,
     type: 'ticket_resent',
     subject: `Renvoi de votre billet ${ticket.ticket_number} - ${ticket.event_title}`,
     body: `Voici à nouveau votre billet ${ticket.ticket_number} pour ${ticket.event_title}.`,
+    dispatchExternal: false,
   });
 
-  res.json({ sent: true, email: ticket.attendee_email });
+  const delivery = await dispatchTicketDelivery({
+    ticket,
+    order: { buyer_email: ticket.buyer_email },
+    publicOrigin: resolvePublicOrigin(req),
+  });
+  const delivered = Boolean(delivery.email?.delivered || delivery.phone?.delivered);
+  const message = delivered
+    ? `Billet QR (PDF + PNG) envoyé par e-mail à ${targetEmail}.`
+    : delivery.email?.error
+      ? `Notification enregistrée, mais l’envoi e-mail a échoué (${delivery.email.error}).`
+      : `Notification enregistrée pour ${targetEmail} (configurez SMTP ou Resend dans server/.env pour l’envoi réel par e-mail).`;
+
+  res.json({
+    sent: true,
+    delivered,
+    simulated: !delivered,
+    email: targetEmail,
+    delivery,
+    message,
+  });
 });
 
 router.post('/:id/transfer', requireAuth, async (req, res) => {
@@ -231,7 +246,15 @@ router.post('/:id/transfer', requireAuth, async (req, res) => {
     });
   });
 
-  res.json({ ticket: await loadTicketDetails(db, ticket.id) });
+  const updatedTicket = await loadTicketDetails(db, ticket.id);
+  const delivery = await dispatchTicketDelivery({
+    ticket: updatedTicket,
+    order: { buyer_email: updatedTicket?.buyer_email },
+    publicOrigin: resolvePublicOrigin(req),
+    fallbackToBuyerEmail: false,
+  });
+
+  res.json({ ticket: updatedTicket, delivery });
 });
 
 router.post('/:id/invalidate', requireAuth, async (req, res) => {
@@ -254,7 +277,15 @@ router.post('/:id/invalidate', requireAuth, async (req, res) => {
     ipAddress: req.ip,
   });
 
-  res.json({ ticket: await loadTicketDetails(db, ticket.id) });
+  const updatedTicket = await loadTicketDetails(db, ticket.id);
+  const delivery = await dispatchTicketDelivery({
+    ticket: updatedTicket,
+    order: { buyer_email: updatedTicket?.buyer_email },
+    publicOrigin: resolvePublicOrigin(req),
+    fallbackToBuyerEmail: false,
+  });
+
+  res.json({ ticket: updatedTicket, delivery });
 });
 
 export default router;

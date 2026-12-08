@@ -14,7 +14,9 @@ import {
   MessageCircle,
   Smartphone,
   ExternalLink,
+  QrCode,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { formatDate } from '../api/client.js';
 import QRDisplay from './QRDisplay.jsx';
 import StatusBadge from './StatusBadge.jsx';
@@ -29,6 +31,7 @@ export default function TicketCard({
   showActions = true,
   showShareTools = true,
   canTransfer = false,
+  currentUser = null,
   onResend,
   onTransfer,
 }) {
@@ -53,6 +56,21 @@ export default function TicketCard({
     ? `sms:${ticket.attendee_phone}?body=${encodeURIComponent(shareText)}`
     : `sms:?body=${encodeURIComponent(shareText)}`;
 
+  const currentEmail = String(currentUser?.email || '').trim().toLowerCase();
+  const currentPhoneCompact = String(currentUser?.phone || '').replace(/[\s-]+/g, '');
+  const attendeeEmail = String(ticket.attendee_email || '').trim().toLowerCase();
+  const attendeePhoneCompact = String(ticket.attendee_phone || '').replace(/[\s-]+/g, '');
+  const isViewerAttendee = Boolean(
+    currentUser &&
+      ((currentEmail && attendeeEmail && currentEmail === attendeeEmail) ||
+        (currentPhoneCompact && attendeePhoneCompact && currentPhoneCompact === attendeePhoneCompact))
+  );
+  const showBeneficiaryBox =
+    showShareTools &&
+    Boolean(ticket.is_gift) &&
+    ticket.status === 'valid' &&
+    !isViewerAttendee;
+
   const TierIcon = tier === 'vvip' ? Crown : tier === 'vip' ? Star : Ticket;
 
   async function handleCopyLink() {
@@ -63,6 +81,25 @@ export default function TicketCard({
       setTimeout(() => setCopied(false), 2200);
     } catch {
       window.prompt('Copiez ce lien sécurisé :', shareUrl);
+    }
+  }
+
+  async function handleDownloadQrPng() {
+    if (!ticket.qr_token) return;
+    try {
+      const url = await QRCode.toDataURL(ticket.qr_token, {
+        width: 512,
+        margin: 2,
+        errorCorrectionLevel: 'M',
+      });
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `qr-${ticket.ticket_number || 'billet'}.png`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    } catch {
+      // Fallback silencieux si le navigateur bloque le téléchargement
     }
   }
 
@@ -148,8 +185,8 @@ export default function TicketCard({
         )}
       </div>
 
-      {/* Secure Share Bar for Beneficiary */}
-      {showShareTools && ticket.share_token && ticket.status === 'valid' && (
+      {/* Secure Share Bar for Gift Beneficiaries Only */}
+      {showBeneficiaryBox && !ticket.attendee_is_registered && ticket.share_token && (
         <div className="ticket-tier-share">
           <div className="between" style={{ marginBottom: '0.45rem' }}>
             <span style={{ fontSize: '0.77rem', fontWeight: 600 }}>
@@ -178,6 +215,14 @@ export default function TicketCard({
         </div>
       )}
 
+      {showBeneficiaryBox && ticket.attendee_is_registered && (
+        <div className="ticket-tier-share">
+          <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>
+            Bénéficiaire inscrit(e) sur Guinévent — le billet est disponible directement dans son espace « Mes billets ».
+          </span>
+        </div>
+      )}
+
       {/* Perforated Divider */}
       <div className="ticket-tier-perf" />
 
@@ -189,6 +234,11 @@ export default function TicketCard({
               <a href={resolvedPdfUrl} className="btn btn-primary btn-sm">
                 <Download size={14} /> Télécharger PDF
               </a>
+            )}
+            {['valid', 'used'].includes(ticket.status) && ticket.qr_token && (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={handleDownloadQrPng}>
+                <QrCode size={14} /> QR PNG
+              </button>
             )}
             {onResend && ticket.attendee_email && (
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => onResend(ticket.id)}>

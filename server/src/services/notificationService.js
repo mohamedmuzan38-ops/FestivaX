@@ -1,8 +1,9 @@
 import { generateId } from '../utils/crypto.js';
+import { sendRealEmail, sendRealSms, sendRealWhatsapp } from './deliveryService.js';
 
 export async function sendNotification(
   db,
-  { eventId = null, userId = null, recipientEmail, channel = 'email', type, subject, body }
+  { eventId = null, userId = null, recipientEmail, channel = 'email', type, subject, body, dispatchExternal = true }
 ) {
   const id = generateId('ntf');
   await db.execute(
@@ -12,6 +13,18 @@ export async function sendNotification(
     `,
     [id, eventId, userId, recipientEmail, channel, type, subject, body]
   );
+
+  // Évite d'appeler un fournisseur externe depuis l'intérieur d'une transaction SQL non encore validée
+  if (dispatchExternal && !db?._isTx && process.env.NODE_ENV !== 'test') {
+    if (channel === 'email' && String(recipientEmail || '').includes('@')) {
+      void sendRealEmail({ to: recipientEmail, subject, text: body }).catch(() => {});
+    } else if (channel === 'sms' && recipientEmail) {
+      void sendRealSms({ to: recipientEmail, message: body }).catch(() => {});
+    } else if (channel === 'whatsapp' && recipientEmail) {
+      void sendRealWhatsapp({ to: recipientEmail, message: body }).catch(() => {});
+    }
+  }
+
   return id;
 }
 

@@ -5,8 +5,10 @@ import { generateId, generateQrToken, generateShareToken, generateTicketNumber }
 import { getEventAccess, optionalAuth, requireAuth } from '../middleware/auth.js';
 import { releaseExpiredReservations } from '../services/reservationService.js';
 import { notifyWaitlistIfAvailable, sendNotification } from '../services/notificationService.js';
+import { dispatchOrderDeliveries, resolvePublicOrigin } from '../services/deliveryService.js';
 import { logAudit } from '../services/auditService.js';
 import { validateGuineaPhone } from '../utils/phone.js';
+import { ATTENDEE_IS_REGISTERED_SQL, parseTicketRow } from '../utils/ticketHelpers.js';
 
 const router = express.Router();
 
@@ -334,7 +336,12 @@ router.post('/reserve', optionalAuth, async (req, res) => {
       return { order, tickets };
     });
 
-    res.status(201).json(result);
+    let deliveries = [];
+    if (result.order?.status === 'paid') {
+      deliveries = await dispatchOrderDeliveries(db, result.order.id, resolvePublicOrigin(req));
+    }
+
+    res.status(201).json({ ...result, deliveries });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message, soldOut: Boolean(err.soldOut) });
   }
@@ -352,7 +359,7 @@ router.post('/:id/pay', optionalAuth, async (req, res) => {
       if (order.status === 'paid') {
         const tickets = await tx.queryAll('SELECT * FROM tickets WHERE order_id = $1', [order.id]);
         const payment = await tx.queryOne('SELECT * FROM payments WHERE order_id = $1', [order.id]);
-        return { order, tickets, payment };
+        return { order, tickets, payment, alreadyPaid: true };
       }
       if (order.status !== 'reserved') {
         throw Object.assign(new Error(`Impossible de payer une commande au statut "${order.status}".`), { status: 400 });
@@ -418,10 +425,16 @@ router.post('/:id/pay', optionalAuth, async (req, res) => {
 
       const tickets = await tx.queryAll('SELECT * FROM tickets WHERE order_id = $1', [order.id]);
       const payment = await tx.queryOne('SELECT * FROM payments WHERE id = $1', [payId]);
-      return { order: updatedOrder, tickets, payment };
+      return { order: updatedOrder, tickets, payment, alreadyPaid: false };
     });
 
-    res.json(result);
+    let deliveries = [];
+    if (!result.alreadyPaid && result.order?.status === 'paid') {
+      deliveries = await dispatchOrderDeliveries(db, result.order.id, resolvePublicOrigin(req));
+    }
+
+    const { alreadyPaid, ...payload } = result;
+    res.json({ ...payload, deliveries });
   } catch (err) {
     res.status(err.status || 500).json({ error: err.message });
   }
@@ -450,7 +463,11 @@ router.post('/:id/approve', requireAuth, async (req, res) => {
   });
 
   const updated = await db.queryOne('SELECT * FROM orders WHERE id = $1', [order.id]);
-  res.json({ order: updated });
+  let deliveries = [];
+  if (updated?.status === 'paid') {
+    deliveries = await dispatchOrderDeliveries(db, updated.id, resolvePublicOrigin(req));
+  }
+  res.json({ order: updated, deliveries });
 });
 
 router.post('/:id/cancel', optionalAuth, async (req, res) => {
@@ -558,26 +575,15 @@ router.get('/:id', optionalAuth, async (req, res) => {
   const rawTickets = await db.queryAll(
     `
       SELECT t.*, tt.name AS ticket_type_name, tt.tier AS ticket_tier,
-        tt.description AS ticket_description, tt.perks_json AS ticket_perks_json, tt.price_cents
+        tt.description AS ticket_description, tt.perks_json AS ticket_perks_json, tt.price_cents,
+        ${ATTENDEE_IS_REGISTERED_SQL}
       FROM tickets t
       JOIN ticket_types tt ON tt.id = t.ticket_type_id
       WHERE t.order_id = $1
     `,
     [order.id]
   );
-  const tickets = rawTickets.map((row) => {
-    let perks = [];
-    try {
-      perks = JSON.parse(row.ticket_perks_json || '[]');
-    } catch {
-      perks = [];
-    }
-    return {
-      ...row,
-      ticket_tier: row.ticket_tier || 'standard',
-      ticket_perks: Array.isArray(perks) ? perks : [],
-    };
-  });
+  const tickets = rawTickets.map(parseTicketRow);
   res.json({ order, tickets });
 });
 

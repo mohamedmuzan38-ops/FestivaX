@@ -2,16 +2,19 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { CreditCard, Smartphone, Store, Clock, CheckCircle2 } from 'lucide-react';
 import { apiRequest, formatDate, formatMoney } from '../api/client.js';
+import { useAuth } from '../context/AuthContext.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import TicketCard from '../components/TicketCard.jsx';
 
 export default function CheckoutPage() {
   const { orderId } = useParams();
+  const { user } = useAuth();
   const [order, setOrder] = useState(null);
   const [tickets, setTickets] = useState([]);
   const [method, setMethod] = useState('card');
   const [secondsLeft, setSecondsLeft] = useState(null);
   const [error, setError] = useState('');
+  const [deliveryMessage, setDeliveryMessage] = useState('');
   const [paying, setPaying] = useState(false);
 
   async function loadOrder() {
@@ -44,13 +47,22 @@ export default function CheckoutPage() {
 
   async function handlePay(simulateFailure = false) {
     setError('');
+    setDeliveryMessage('');
     setPaying(true);
     try {
-      await apiRequest(`/api/orders/${orderId}/pay`, {
+      const payRes = await apiRequest(`/api/orders/${orderId}/pay`, {
         method: 'POST',
         body: { method, simulateFailure },
       });
       await loadOrder();
+      const deliveries = Array.isArray(payRes?.deliveries) ? payRes.deliveries : [];
+      if (deliveries.some((d) => d.email?.delivered || d.phone?.delivered)) {
+        setDeliveryMessage('Vos billets QR (PDF + PNG) ont été envoyés automatiquement.');
+      } else if (deliveries.length > 0) {
+        setDeliveryMessage(
+          'Vos billets QR sont prêts ci-dessous (téléchargement PDF, image QR PNG ou partage WhatsApp / SMS).'
+        );
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -88,6 +100,7 @@ export default function CheckoutPage() {
       </div>
 
       {error && <div className="alert alert-error">{error}</div>}
+      {deliveryMessage && <div className="alert alert-success">{deliveryMessage}</div>}
 
       {order.status === 'reserved' && (
         <div className="card">
@@ -163,6 +176,7 @@ export default function CheckoutPage() {
               <TicketCard
                 key={t.id}
                 ticket={t}
+                currentUser={user}
                 eventTitle={order.event_title}
                 eventStartAt={order.event_start_at}
                 locationName={order.location_name}

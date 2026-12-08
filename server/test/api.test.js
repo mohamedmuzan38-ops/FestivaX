@@ -559,6 +559,44 @@ test('Achat pour un tiers (sans compte, e-mail facultatif), achat mixte, lien s�
     body: { method: 'mobile_money' },
   });
   assert.equal(pay.status, 200);
+  assert.equal(pay.data.deliveries.length, 2);
+  assert.ok(pay.data.deliveries.every((d) => d.ticketLink.includes('/ticket/')));
+
+  const resend = await api(`/api/tickets/${giftTicketBeforePay.id}/resend`, {
+    method: 'POST',
+    token: partToken,
+  });
+  assert.equal(resend.status, 200);
+  assert.equal(resend.data.sent, true);
+  assert.ok(resend.data.delivery.ticketLink.includes(`/ticket/${giftTicketBeforePay.share_token}`));
+
+  // Vérification en base : billet personnel vs bénéficiaire non inscrit vs bénéficiaire inscrit
+  const orderAfterPay = await api(`/api/orders/${reserve.data.order.id}`, { token: partToken });
+  assert.equal(orderAfterPay.status, 200);
+  const selfTicket = orderAfterPay.data.tickets.find((t) => t.is_gift === 0);
+  const guestGiftTicket = orderAfterPay.data.tickets.find((t) => t.is_gift === 1);
+  assert.equal(selfTicket.attendee_is_registered, true);
+  assert.equal(guestGiftTicket.attendee_is_registered, false);
+
+  const giftForOrga = await api('/api/orders/reserve', {
+    method: 'POST',
+    token: partToken,
+    body: {
+      eventId: createEv.data.event.id,
+      buyerName: 'Mohamed Camara',
+      buyerEmail: 'participant@evt.local',
+      buyerPhone: '+224 620 00 00 01',
+      items: [
+        {
+          ticketTypeId: stdTt.id,
+          attendees: [{ isGift: true, name: 'Organisateur Démo', email: 'orga@evt.local', phone: '' }],
+        },
+      ],
+    },
+  });
+  assert.equal(giftForOrga.status, 201);
+  const orgaOrderView = await api(`/api/orders/${giftForOrga.data.order.id}`, { token: partToken });
+  assert.equal(orgaOrderView.data.tickets[0].attendee_is_registered, true);
 
   // Amadou (sans compte) consulte son billet VIP via le lien sécurisé
   const sharedAfterPay = await api(`/api/tickets/share/${giftTicketBeforePay.share_token}`);
