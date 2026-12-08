@@ -347,6 +347,77 @@ test('Administration : modération et suppression définitive d’un événement
   assert.equal(checkEv.status, 404);
 });
 
+test('Administration : suppression définitive d’un utilisateur', async () => {
+  const adminLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'admin@evt.local', password: 'Admin123!' },
+  });
+  assert.equal(adminLogin.status, 200);
+  const adminToken = adminLogin.data.token;
+  const adminId = adminLogin.data.user.id;
+
+  const orgaLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'orga@evt.local', password: 'Orga123!' },
+  });
+  const orgaToken = orgaLogin.data.token;
+
+  const targetEmail = `user-to-delete-${Date.now()}@test.local`;
+  const regRes = await api('/api/auth/register', {
+    method: 'POST',
+    body: {
+      name: 'Utilisateur Temporaire',
+      email: targetEmail,
+      phone: '+224 620 44 55 66',
+      password: 'password123',
+    },
+  });
+  assert.equal(regRes.status, 201);
+  const targetUserId = regRes.data.user.id;
+
+  // Un non-admin ne peut pas supprimer un utilisateur
+  const forbiddenDel = await api(`/api/admin/users/${targetUserId}`, {
+    method: 'DELETE',
+    token: orgaToken,
+  });
+  assert.equal(forbiddenDel.status, 403);
+
+  // Un admin ne peut pas supprimer son propre compte connecté
+  const selfDel = await api(`/api/admin/users/${adminId}`, {
+    method: 'DELETE',
+    token: adminToken,
+  });
+  assert.equal(selfDel.status, 400);
+
+  // Utilisateur inexistant
+  const missingDel = await api('/api/admin/users/usr-inexistant', {
+    method: 'DELETE',
+    token: adminToken,
+  });
+  assert.equal(missingDel.status, 404);
+
+  // Suppression réussie par l'admin
+  const delRes = await api(`/api/admin/users/${targetUserId}`, {
+    method: 'DELETE',
+    token: adminToken,
+  });
+  assert.equal(delRes.status, 200);
+  assert.equal(delRes.data.deleted, true);
+  assert.equal(delRes.data.id, targetUserId);
+
+  // L'utilisateur supprimé ne peut plus se connecter et n'est plus listé dans overview
+  const loginAfter = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: targetEmail, password: 'password123' },
+  });
+  assert.equal(loginAfter.status, 401);
+
+  const overview = await api('/api/admin/overview', { token: adminToken });
+  assert.equal(overview.status, 200);
+  assert.equal(overview.data.users.some((u) => u.id === targetUserId), false);
+  assert.ok(overview.data.auditLogs.some((l) => l.action === 'ADMIN_USER_DELETED' && l.target_id === targetUserId));
+});
+
 test('Upload d’affiche événement (PNG) et association à un événement', async () => {
   const orgaLogin = await api('/api/auth/login', {
     method: 'POST',
@@ -711,4 +782,205 @@ test('Validation stricte du numéro guinéen (+224, 9 chiffres commençant par 6
     },
   });
   assert.equal(badOrder.status, 400);
+});
+
+test('Séparation Mes billets / Mes commandes, attribution automatique et sécurité', async () => {
+  const ts = Date.now();
+  const mohamedEmail = `mohamed-${ts}@guinevent.gn`;
+  const ibrahimaEmail = `ibrahima-${ts}@guinevent.gn`;
+
+  const mohamedReg = await api('/api/auth/register', {
+    method: 'POST',
+    body: {
+      name: 'Mohamed Diallo',
+      email: mohamedEmail,
+      phone: '+224 620 77 11 01',
+      password: 'password123',
+    },
+  });
+  assert.equal(mohamedReg.status, 201);
+  const mohamedToken = mohamedReg.data.token;
+  const mohamedId = mohamedReg.data.user.id;
+
+  const ibrahimaReg = await api('/api/auth/register', {
+    method: 'POST',
+    body: {
+      name: 'Ibrahima Sow',
+      email: ibrahimaEmail,
+      phone: '+224 622 88 22 02',
+      password: 'password123',
+    },
+  });
+  assert.equal(ibrahimaReg.status, 201);
+  const ibrahimaToken = ibrahimaReg.data.token;
+  const ibrahimaId = ibrahimaReg.data.user.id;
+
+  const orgaLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'orga@evt.local', password: 'Orga123!' },
+  });
+  const orgaToken = orgaLogin.data.token;
+
+  const evRes = await api('/api/events', {
+    method: 'POST',
+    token: orgaToken,
+    body: {
+      title: 'Festival Nimba Conakry',
+      start_at: new Date(Date.now() + 86400_000).toISOString(),
+      end_at: new Date(Date.now() + 90000_000).toISOString(),
+      location_name: 'Palais du Peuple',
+      max_capacity: 50,
+      status: 'published',
+      ticket_types: [
+        { name: 'Standard', tier: 'standard', price_cents: 50000, quantity_total: 30 },
+        { name: 'VIP', tier: 'vip', price_cents: 150000, quantity_total: 20 },
+      ],
+    },
+  });
+  assert.equal(evRes.status, 201);
+  const eventId = evRes.data.event.id;
+  const stdTt = evRes.data.event.ticket_types.find((t) => t.tier === 'standard');
+  const vipTt = evRes.data.event.ticket_types.find((t) => t.tier === 'vip');
+
+  // Mohamed achète 3 billets : 1 pour lui-même, 1 pour Ibrahima (inscrit, reconnu par son téléphone), 1 pour Fanta (sans compte)
+  const reserveRes = await api('/api/orders/reserve', {
+    method: 'POST',
+    token: mohamedToken,
+    body: {
+      eventId,
+      buyerName: 'Mohamed Diallo',
+      buyerEmail: mohamedEmail,
+      buyerPhone: '+224 620 77 11 01',
+      items: [
+        {
+          ticketTypeId: stdTt.id,
+          attendees: [
+            { isGift: false, name: 'Mohamed Diallo', email: mohamedEmail, phone: '+224 620 77 11 01' },
+            { isGift: true, name: 'Fanta Camara', email: '', phone: '+224 625 99 00 11', deliveryChannel: 'whatsapp' },
+          ],
+        },
+        {
+          ticketTypeId: vipTt.id,
+          attendees: [
+            { isGift: true, name: 'Ibrahima Sow', email: '', phone: '+224 622 88 22 02', deliveryChannel: 'whatsapp' },
+          ],
+        },
+      ],
+    },
+  });
+  assert.equal(reserveRes.status, 201);
+  assert.equal(reserveRes.data.tickets.length, 3);
+  const qrTokens = reserveRes.data.tickets.map((t) => t.qr_token);
+  assert.equal(new Set(qrTokens).size, 3);
+
+  const payRes = await api(`/api/orders/${reserveRes.data.order.id}/pay`, {
+    method: 'POST',
+    token: mohamedToken,
+    body: { method: 'mobile_money' },
+  });
+  assert.equal(payRes.status, 200);
+  assert.equal(payRes.data.order.status, 'paid');
+
+  // 1. MES BILLETS : Mohamed ne voit QUE son propre billet (ni celui d'Ibrahima, ni celui de Fanta)
+  const mohamedTickets = await api('/api/tickets/mine', { token: mohamedToken });
+  assert.equal(mohamedTickets.status, 200);
+  assert.equal(mohamedTickets.data.tickets.length, 1);
+  assert.equal(mohamedTickets.data.tickets[0].attendee_name, 'Mohamed Diallo');
+  assert.equal(mohamedTickets.data.tickets[0].attendee_user_id, mohamedId);
+  assert.ok(mohamedTickets.data.tickets[0].qr_token);
+
+  // 2. MES BILLETS : Ibrahima reçoit automatiquement son billet VIP dans son propre espace
+  const ibrahimaTickets = await api('/api/tickets/mine', { token: ibrahimaToken });
+  assert.equal(ibrahimaTickets.status, 200);
+  assert.equal(ibrahimaTickets.data.tickets.length, 1);
+  const ibrahimaTicket = ibrahimaTickets.data.tickets[0];
+  assert.equal(ibrahimaTicket.attendee_name, 'Ibrahima Sow');
+  assert.equal(ibrahimaTicket.attendee_user_id, ibrahimaId);
+  assert.equal(ibrahimaTicket.ticket_tier, 'vip');
+  assert.ok(ibrahimaTicket.attributed_at);
+  assert.ok(ibrahimaTicket.qr_token);
+
+  // Notification attribuée au compte d'Ibrahima
+  const ibrahimaNotif = await db.queryOne(
+    "SELECT * FROM notifications WHERE user_id = $1 AND type = 'ticket_gifted' AND event_id = $2",
+    [ibrahimaId, eventId]
+  );
+  assert.ok(ibrahimaNotif);
+
+  // 3. MES COMMANDES : Mohamed retrouve toute sa commande payée (3 billets, bénéficiaires, catégories, statuts) sans QR d'Ibrahima
+  const mohamedOrders = await api('/api/orders/mine', { token: mohamedToken });
+  assert.equal(mohamedOrders.status, 200);
+  assert.equal(mohamedOrders.data.orders.length, 1);
+  const ord = mohamedOrders.data.orders[0];
+  assert.equal(ord.event_title, 'Festival Nimba Conakry');
+  assert.equal(ord.tickets_count, 3);
+  assert.equal(ord.total_cents, 250000);
+  assert.equal(ord.status, 'paid');
+  assert.equal(ord.items.length, 3);
+  assert.equal(ord.items.every((it) => it.qr_token === undefined), true);
+
+  const ordItemMohamed = ord.items.find((it) => it.attendee_name === 'Mohamed Diallo');
+  const ordItemIbrahima = ord.items.find((it) => it.attendee_name === 'Ibrahima Sow');
+  const ordItemFanta = ord.items.find((it) => it.attendee_name === 'Fanta Camara');
+  assert.equal(ordItemMohamed.is_own_ticket, true);
+  assert.equal(ordItemIbrahima.is_own_ticket, false);
+  assert.equal(ordItemIbrahima.attendee_is_registered, true);
+  assert.equal(ordItemIbrahima.share_token, null);
+  assert.equal(ordItemFanta.is_own_ticket, false);
+  assert.equal(ordItemFanta.attendee_is_registered, false);
+  assert.ok(ordItemFanta.share_token);
+
+  // Ibrahima n'a aucune commande payée dans « Mes commandes »
+  const ibrahimaOrders = await api('/api/orders/mine', { token: ibrahimaToken });
+  assert.equal(ibrahimaOrders.status, 200);
+  assert.equal(ibrahimaOrders.data.orders.length, 0);
+
+  // 4. SÉCURITÉ DES ACCÈS
+  // Ibrahima ne peut pas consulter les détails de la commande de Mohamed (403)
+  const ibrahimaOrderDetail = await api(`/api/orders/${ord.id}`, { token: ibrahimaToken });
+  assert.equal(ibrahimaOrderDetail.status, 403);
+
+  // Mohamed consulte sa commande (/api/orders/:id) mais ne reçoit PAS le qr_token d'Ibrahima
+  const mohamedOrderDetail = await api(`/api/orders/${ord.id}`, { token: mohamedToken });
+  assert.equal(mohamedOrderDetail.status, 200);
+  const detailIbrahimaTicket = mohamedOrderDetail.data.tickets.find((t) => t.id === ibrahimaTicket.id);
+  assert.equal(detailIbrahimaTicket.qr_token, null);
+
+  // Mohamed ne peut pas télécharger le PDF d'Ibrahima (403) ni un appel anonyme (401)
+  const pdfByMohamed = await api(`/api/tickets/${ibrahimaTicket.id}/pdf`, { token: mohamedToken });
+  assert.equal(pdfByMohamed.status, 403);
+  const pdfAnon = await api(`/api/tickets/${ibrahimaTicket.id}/pdf`);
+  assert.equal(pdfAnon.status, 401);
+  const pdfByIbrahima = await api(`/api/tickets/${ibrahimaTicket.id}/pdf`, { token: ibrahimaToken });
+  assert.equal(pdfByIbrahima.status, 200);
+  assert.equal(pdfByIbrahima.buffer.slice(0, 5).toString(), '%PDF-');
+
+  // Mohamed ne peut plus modifier/transférer le bénéficiaire du billet déjà attribué à Ibrahima (403)
+  const hijackAttempt = await api(`/api/tickets/${ibrahimaTicket.id}/transfer`, {
+    method: 'POST',
+    token: mohamedToken,
+    body: { attendeeName: 'Intrus', attendeeEmail: 'intrus@test.local' },
+  });
+  assert.equal(hijackAttempt.status, 403);
+
+  // Traçabilité & scan unique du billet d'Ibrahima
+  const scan1 = await api('/api/scan', {
+    method: 'POST',
+    token: orgaToken,
+    body: { eventId, qrToken: ibrahimaTicket.qr_token },
+  });
+  assert.equal(scan1.status, 200);
+  assert.equal(scan1.data.result, 'valid');
+  const scan2 = await api('/api/scan', {
+    method: 'POST',
+    token: orgaToken,
+    body: { eventId, qrToken: ibrahimaTicket.qr_token },
+  });
+  assert.equal(scan2.data.result, 'already_used');
+
+  const auditAttr = await db.queryOne(
+    "SELECT * FROM audit_logs WHERE action = 'TICKETS_ATTRIBUTED' AND target_id = $1",
+    [ord.id]
+  );
+  assert.ok(auditAttr);
 });

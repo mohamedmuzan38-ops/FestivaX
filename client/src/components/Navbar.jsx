@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Calendar, Ticket, LayoutDashboard, QrCode, Shield, LogIn, LogOut, User, Menu, X } from 'lucide-react';
+import { Calendar, Ticket, ShoppingBag, LayoutDashboard, QrCode, Shield, LogIn, LogOut, User, Menu, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 
 export default function Navbar() {
@@ -44,6 +44,12 @@ export default function Navbar() {
             <Ticket size={16} />
             Mes billets
           </Link>
+          {user && (
+            <Link to="/orders" className={isActive('/orders')}>
+              <ShoppingBag size={16} />
+              Mes commandes
+            </Link>
+          )}
           {user && ['organizer', 'admin'].includes(user.role) && (
             <Link to="/organizer" className={isActive('/organizer')}>
               <LayoutDashboard size={16} />
@@ -101,6 +107,12 @@ export default function Navbar() {
           <Ticket size={17} />
           Mes billets
         </Link>
+        {user && (
+          <Link to="/orders" className={isActive('/orders')} onClick={closeMenu}>
+            <ShoppingBag size={17} />
+            Mes commandes
+          </Link>
+        )}
         {user && ['organizer', 'admin'].includes(user.role) && (
           <Link to="/organizer" className={isActive('/organizer')} onClick={closeMenu}>
             <LayoutDashboard size={17} />

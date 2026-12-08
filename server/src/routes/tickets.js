@@ -7,7 +7,13 @@ import { sendNotification } from '../services/notificationService.js';
 import { dispatchTicketDelivery, resolvePublicOrigin } from '../services/deliveryService.js';
 import { logAudit } from '../services/auditService.js';
 import { validateGuineaPhone } from '../utils/phone.js';
-import { ATTENDEE_IS_REGISTERED_SQL, parseTicketRow } from '../utils/ticketHelpers.js';
+import {
+  ATTENDEE_IS_REGISTERED_SQL,
+  compactPhone,
+  findRegisteredUserForAttendee,
+  isTicketBeneficiary,
+  parseTicketRow,
+} from '../utils/ticketHelpers.js';
 
 const router = express.Router();
 
@@ -32,22 +38,28 @@ async function loadTicketDetails(db, ticketId) {
 
 router.get('/mine', requireAuth, async (req, res) => {
   const db = getDb();
-  const userCompactPhone = String(req.user.phone || '').replace(/[\s-]+/g, '');
+  const userCompactPhone = compactPhone(req.user.phone);
   const rows = await db.queryAll(
     `
       SELECT t.*, tt.name AS ticket_type_name, tt.tier AS ticket_tier,
         tt.description AS ticket_description, tt.perks_json AS ticket_perks_json, tt.price_cents,
         e.title AS event_title, e.start_at AS event_start_at, e.end_at AS event_end_at,
-        e.location_name, e.address, o.order_number, o.status AS order_status, o.buyer_name,
+        e.location_name, e.address, o.order_number, o.status AS order_status, o.buyer_name, o.buyer_email, o.user_id,
         ${ATTENDEE_IS_REGISTERED_SQL}
       FROM tickets t
       JOIN ticket_types tt ON tt.id = t.ticket_type_id
       JOIN events e ON e.id = t.event_id
       JOIN orders o ON o.id = t.order_id
-      WHERE o.user_id = $1
-         OR LOWER(t.attendee_email) = $2
-         OR LOWER(o.buyer_email) = $2
-         OR ($3 <> '' AND COALESCE(t.attendee_phone, '') <> '' AND REPLACE(REPLACE(t.attendee_phone, ' ', ''), '-', '') = $3)
+      WHERE (
+        t.attendee_user_id = $1
+        OR (
+          COALESCE(t.attendee_user_id, '') = ''
+          AND (
+            (COALESCE(t.attendee_email, '') <> '' AND LOWER(t.attendee_email) = $2)
+            OR ($3 <> '' AND COALESCE(t.attendee_phone, '') <> '' AND REPLACE(REPLACE(t.attendee_phone, ' ', ''), '-', '') = $3)
+          )
+        )
+      )
       ORDER BY e.start_at ASC, t.created_at DESC
     `,
     [req.user.id, req.user.email.toLowerCase(), userCompactPhone]
@@ -61,6 +73,7 @@ router.get('/lookup', async (req, res) => {
     return res.status(400).json({ error: 'Numéro de commande et e-mail requis.' });
   }
   const db = getDb();
+  const normalizedEmail = String(email).trim().toLowerCase();
   const rows = await db.queryAll(
     `
       SELECT t.*, tt.name AS ticket_type_name, tt.tier AS ticket_tier,
@@ -74,9 +87,20 @@ router.get('/lookup', async (req, res) => {
       JOIN orders o ON o.id = t.order_id
       WHERE o.order_number = $1 AND LOWER(o.buyer_email) = $2
     `,
-    [String(orderNumber).trim().toUpperCase(), String(email).trim().toLowerCase()]
+    [String(orderNumber).trim().toUpperCase(), normalizedEmail]
   );
-  res.json({ tickets: rows.map(parseTicketRow) });
+  const tickets = rows.map((row) => {
+    const parsed = parseTicketRow(row);
+    const belongsToRegisteredOther = Boolean(
+      parsed.attendee_user_id &&
+        String(parsed.attendee_email || '').trim().toLowerCase() !== normalizedEmail
+    );
+    if (belongsToRegisteredOther) {
+      return { ...parsed, qr_token: null, share_token: null };
+    }
+    return parsed;
+  });
+  res.json({ tickets });
 });
 
 async function loadTicketByShareToken(db, shareToken) {
@@ -144,6 +168,27 @@ router.get('/:id/pdf', optionalAuth, async (req, res) => {
   const ticket = await loadTicketDetails(db, req.params.id);
   if (!ticket) return res.status(404).json({ error: 'Ticket introuvable.' });
 
+  if (req.user) {
+    const isBeneficiary = isTicketBeneficiary(ticket, req.user);
+    const isUnattributedBuyer =
+      !ticket.attendee_user_id &&
+      !ticket.attendee_is_registered &&
+      (req.user.id === ticket.user_id ||
+        req.user.email.toLowerCase() === String(ticket.buyer_email || '').toLowerCase());
+    if (!isBeneficiary && !isUnattributedBuyer) {
+      const access = await getEventAccess(db, ticket.event_id, req.user);
+      if (!access.isCoOrganizer) {
+        return res.status(403).json({ error: 'Accès refusé à ce billet.' });
+      }
+    }
+  } else if (ticket.attendee_user_id) {
+    return res.status(401).json({ error: 'Connexion requise pour télécharger ce billet.' });
+  }
+
+  if (!['valid', 'used'].includes(ticket.status)) {
+    return res.status(403).json({ error: 'Ce billet n’est pas actif pour téléchargement.' });
+  }
+
   const buffer = await generateTicketPdfBuffer(ticket);
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="ticket-${ticket.ticket_number}.pdf"`);
@@ -155,10 +200,35 @@ router.post('/:id/resend', optionalAuth, async (req, res) => {
   const ticket = await loadTicketDetails(db, req.params.id);
   if (!ticket) return res.status(404).json({ error: 'Ticket introuvable.' });
 
-  const targetEmail = ticket.attendee_email || ticket.buyer_email || '';
+  if (req.user) {
+    const isBeneficiary = isTicketBeneficiary(ticket, req.user);
+    const isBuyer =
+      req.user.id === ticket.user_id ||
+      req.user.email.toLowerCase() === String(ticket.buyer_email || '').toLowerCase();
+    if (!isBeneficiary && !isBuyer) {
+      const access = await getEventAccess(db, ticket.event_id, req.user);
+      if (!access.isCoOrganizer) {
+        return res.status(403).json({ error: 'Accès refusé pour renvoyer ce billet.' });
+      }
+    }
+  } else {
+    const providedEmail = String(req.body?.email || '').trim().toLowerCase();
+    const matchesGuest =
+      providedEmail &&
+      (providedEmail === String(ticket.attendee_email || '').toLowerCase() ||
+        providedEmail === String(ticket.buyer_email || '').toLowerCase());
+    if (!matchesGuest) {
+      return res.status(401).json({ error: 'Authentification requise pour renvoyer ce billet.' });
+    }
+  }
+
+  const isOtherRegisteredUser = Boolean(
+    ticket.attendee_user_id && req.user && ticket.attendee_user_id !== req.user.id
+  );
+  const targetEmail = ticket.attendee_email || (!isOtherRegisteredUser ? ticket.buyer_email : '') || '';
   await sendNotification(db, {
     eventId: ticket.event_id,
-    userId: ticket.user_id,
+    userId: ticket.attendee_user_id || ticket.user_id,
     recipientEmail: targetEmail,
     type: 'ticket_resent',
     subject: `Renvoi de votre billet ${ticket.ticket_number} - ${ticket.event_title}`,
@@ -170,6 +240,7 @@ router.post('/:id/resend', optionalAuth, async (req, res) => {
     ticket,
     order: { buyer_email: ticket.buyer_email },
     publicOrigin: resolvePublicOrigin(req),
+    fallbackToBuyerEmail: !isOtherRegisteredUser,
   });
   const delivered = Boolean(delivery.email?.delivered || delivery.phone?.delivered);
   const message = delivered
@@ -202,13 +273,17 @@ router.post('/:id/transfer', requireAuth, async (req, res) => {
   if (!ticket) return res.status(404).json({ error: 'Ticket introuvable.' });
 
   const access = await getEventAccess(db, ticket.event_id, req.user);
-  const isOwner =
-    req.user.id === ticket.user_id ||
-    req.user.email.toLowerCase() === ticket.buyer_email.toLowerCase() ||
-    req.user.email.toLowerCase() === ticket.attendee_email.toLowerCase();
+  const isBeneficiary = isTicketBeneficiary(ticket, req.user);
+  const isUnattributedBuyer =
+    !ticket.attendee_user_id &&
+    !ticket.attendee_is_registered &&
+    (req.user.id === ticket.user_id ||
+      req.user.email.toLowerCase() === String(ticket.buyer_email || '').toLowerCase());
 
-  if (!isOwner && !access.isCoOrganizer) {
-    return res.status(403).json({ error: 'Vous ne pouvez pas transférer ce billet.' });
+  if (!isBeneficiary && !isUnattributedBuyer && !access.isCoOrganizer) {
+    return res.status(403).json({
+      error: 'Ce billet est déjà attribué à son bénéficiaire. Vous n’êtes pas autorisé à le modifier.',
+    });
   }
   if (ticket.status !== 'valid') {
     return res.status(400).json({ error: 'Seul un billet valide peut être transféré.' });
@@ -218,17 +293,36 @@ router.post('/:id/transfer', requireAuth, async (req, res) => {
   const newQrToken = generateQrToken(ticket.id, ticket.event_id);
 
   await withTransaction(db, async (tx) => {
+    const newBeneficiary = await findRegisteredUserForAttendee(tx, {
+      email: newEmail,
+      phone: phoneCheck.normalized,
+    });
+    const newBeneficiaryUserId = newBeneficiary?.id || null;
+
     await tx.execute(
       `
         UPDATE tickets
-        SET attendee_name = $1, attendee_email = $2, attendee_phone = $3, qr_token = $4
-        WHERE id = $5
+        SET attendee_name = $1,
+            attendee_email = $2,
+            attendee_phone = $3,
+            qr_token = $4,
+            attendee_user_id = $5,
+            attributed_at = NOW()
+        WHERE id = $6
       `,
-      [String(attendeeName).trim(), newEmail, phoneCheck.normalized, newQrToken, ticket.id]
+      [
+        String(attendeeName).trim(),
+        newEmail,
+        phoneCheck.normalized,
+        newQrToken,
+        newBeneficiaryUserId,
+        ticket.id,
+      ]
     );
 
     await sendNotification(tx, {
       eventId: ticket.event_id,
+      userId: newBeneficiaryUserId,
       recipientEmail: newEmail,
       type: 'ticket_transferred',
       subject: `Un billet vous a été transféré - ${ticket.event_title}`,
@@ -241,7 +335,7 @@ router.post('/:id/transfer', requireAuth, async (req, res) => {
       action: 'TICKET_TRANSFERRED',
       targetType: 'ticket',
       targetId: ticket.id,
-      details: { from: ticket.attendee_email, to: newEmail },
+      details: { from: ticket.attendee_email, to: newEmail, toUserId: newBeneficiaryUserId },
       ipAddress: req.ip,
     });
   });

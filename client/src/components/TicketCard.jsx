@@ -17,10 +17,11 @@ import {
   QrCode,
 } from 'lucide-react';
 import QRCode from 'qrcode';
-import { formatDate } from '../api/client.js';
+import { formatDate, getToken } from '../api/client.js';
 import QRDisplay from './QRDisplay.jsx';
 import StatusBadge from './StatusBadge.jsx';
 import { TICKET_TIERS, resolveTicketTier } from '../utils/ticketTiers.js';
+import { buildTicketShareLinks } from '../utils/shareLinks.js';
 
 export default function TicketCard({
   ticket,
@@ -46,15 +47,10 @@ export default function TicketCard({
   const location = ticket.location_name || locationName || '';
   const resolvedPdfUrl = pdfUrl || `/api/tickets/${ticket.id}/pdf`;
 
-  const shareUrl = ticket.share_token ? `${window.location.origin}/ticket/${ticket.share_token}` : '';
-  const shareText = `Bonjour ${ticket.attendee_name}, voici votre billet (${ticket.ticket_type_name}) pour "${title}" : ${shareUrl}`;
-  const phoneDigits = String(ticket.attendee_phone || '').replace(/[^\d]/g, '');
-  const whatsappHref = phoneDigits
-    ? `https://wa.me/${phoneDigits}?text=${encodeURIComponent(shareText)}`
-    : `https://wa.me/?text=${encodeURIComponent(shareText)}`;
-  const smsHref = ticket.attendee_phone
-    ? `sms:${ticket.attendee_phone}?body=${encodeURIComponent(shareText)}`
-    : `sms:?body=${encodeURIComponent(shareText)}`;
+  const { shareUrl, whatsappHref, smsHref } = buildTicketShareLinks(
+    { ...ticket, event_title: title },
+    title
+  );
 
   const currentEmail = String(currentUser?.email || '').trim().toLowerCase();
   const currentPhoneCompact = String(currentUser?.phone || '').replace(/[\s-]+/g, '');
@@ -65,6 +61,13 @@ export default function TicketCard({
       ((currentEmail && attendeeEmail && currentEmail === attendeeEmail) ||
         (currentPhoneCompact && attendeePhoneCompact && currentPhoneCompact === attendeePhoneCompact))
   );
+  const offeredByOther = Boolean(
+    ticket.buyer_name &&
+      (ticket.is_gift ||
+        (currentEmail &&
+          ticket.buyer_email &&
+          ticket.buyer_email.toLowerCase() !== currentEmail))
+  );
   const showBeneficiaryBox =
     showShareTools &&
     Boolean(ticket.is_gift) &&
@@ -72,6 +75,29 @@ export default function TicketCard({
     !isViewerAttendee;
 
   const TierIcon = tier === 'vvip' ? Crown : tier === 'vip' ? Star : Ticket;
+
+  async function handleDownloadPdf(e) {
+    const token = getToken();
+    if (!token || pdfUrl) return;
+    e.preventDefault();
+    try {
+      const res = await fetch(resolvedPdfUrl, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error('Téléchargement impossible');
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = `ticket-${ticket.ticket_number || 'billet'}.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(blobUrl);
+    } catch {
+      window.open(resolvedPdfUrl, '_blank', 'noreferrer');
+    }
+  }
 
   async function handleCopyLink() {
     if (!shareUrl) return;
@@ -113,9 +139,9 @@ export default function TicketCard({
             {tierMeta.label} · {ticket.ticket_type_name}
           </span>
           <div className="row" style={{ gap: '0.35rem' }}>
-            {Boolean(ticket.is_gift) && (
+            {offeredByOther && (
               <span className="badge" style={{ background: 'rgba(255,255,255,0.2)', color: '#fff' }}>
-                <Gift size={12} /> Bénéficiaire
+                <Gift size={12} /> Offert par {ticket.buyer_name}
               </span>
             )}
             <StatusBadge status={ticket.status} />
@@ -230,8 +256,8 @@ export default function TicketCard({
       {showActions && (
         <div className="ticket-tier-foot">
           <div className="row">
-            {['valid', 'used'].includes(ticket.status) && (
-              <a href={resolvedPdfUrl} className="btn btn-primary btn-sm">
+            {['valid', 'used'].includes(ticket.status) && ticket.qr_token && (
+              <a href={resolvedPdfUrl} onClick={handleDownloadPdf} className="btn btn-primary btn-sm">
                 <Download size={14} /> Télécharger PDF
               </a>
             )}

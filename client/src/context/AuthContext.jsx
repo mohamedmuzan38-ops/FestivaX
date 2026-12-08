@@ -16,9 +16,11 @@ export function AuthProvider({ children }) {
     try {
       const data = await apiRequest('/api/auth/me');
       setUser(data.user);
-    } catch {
-      setToken(null);
-      setUser(null);
+    } catch (err) {
+      if (err?.status === 401 || err?.status === 403) {
+        setToken(null);
+        setUser(null);
+      }
     } finally {
       setLoading(false);
     }

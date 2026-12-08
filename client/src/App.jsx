@@ -6,6 +6,7 @@ import EventsListPage from './pages/EventsListPage.jsx';
 import EventDetailPage from './pages/EventDetailPage.jsx';
 import CheckoutPage from './pages/CheckoutPage.jsx';
 import MyTicketsPage from './pages/MyTicketsPage.jsx';
+import MyOrdersPage from './pages/MyOrdersPage.jsx';
 import OrganizerDashboardPage from './pages/OrganizerDashboardPage.jsx';
 import ScannerPage from './pages/ScannerPage.jsx';
 import AdminPage from './pages/AdminPage.jsx';
@@ -34,6 +35,7 @@ function AppShell() {
           <Route path="/events/:id" element={<EventDetailPage />} />
           <Route path="/checkout/:orderId" element={<CheckoutPage />} />
           <Route path="/tickets" element={<MyTicketsPage />} />
+          <Route path="/orders" element={<MyOrdersPage />} />
           <Route path="/ticket/:shareToken" element={<PublicTicketPage />} />
           <Route path="/auth" element={<AuthPage />} />
           <Route
@@ -70,6 +72,7 @@ function AppShell() {
           <nav className="footer-links" aria-label="Pied de page">
             <Link to="/" className="footer-link">Événements</Link>
             <Link to="/tickets" className="footer-link">Mes billets</Link>
+            {user && <Link to="/orders" className="footer-link">Mes commandes</Link>}
             <Link to="/auth" className="footer-link">{user ? 'Mon compte' : 'Connexion / Inscription'}</Link>
           </nav>
         </div>

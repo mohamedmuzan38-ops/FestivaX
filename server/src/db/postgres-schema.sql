@@ -137,6 +137,8 @@ CREATE TABLE IF NOT EXISTS tickets (
   attendee_name TEXT NOT NULL,
   attendee_email TEXT NOT NULL,
   attendee_phone TEXT DEFAULT '',
+  attendee_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  attributed_at TIMESTAMPTZ,
   custom_answers_json TEXT NOT NULL DEFAULT '{}',
   qr_token TEXT NOT NULL UNIQUE,
   share_token TEXT,
@@ -246,6 +248,7 @@ CREATE INDEX IF NOT EXISTS idx_ticket_types_event ON ticket_types (event_id);
 CREATE INDEX IF NOT EXISTS idx_orders_event ON orders (event_id);
 CREATE INDEX IF NOT EXISTS idx_orders_user ON orders (user_id);
 CREATE INDEX IF NOT EXISTS idx_tickets_order ON tickets (order_id);
+CREATE INDEX IF NOT EXISTS idx_tickets_attendee_user ON tickets (attendee_user_id);
 CREATE INDEX IF NOT EXISTS idx_tickets_type ON tickets (ticket_type_id);
 CREATE INDEX IF NOT EXISTS idx_payments_order ON payments (order_id);
 CREATE INDEX IF NOT EXISTS idx_scans_ticket ON scans (ticket_id);

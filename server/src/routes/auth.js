@@ -5,6 +5,7 @@ import { requireAuth, createRateLimiter } from '../middleware/auth.js';
 import { logAudit } from '../services/auditService.js';
 import { sendNotification } from '../services/notificationService.js';
 import { validateGuineaPhone } from '../utils/phone.js';
+import { compactPhone } from '../utils/ticketHelpers.js';
 
 const router = express.Router();
 const authLimiter = createRateLimiter({ windowMs: 60_000, max: 30 });
@@ -61,6 +62,22 @@ router.post('/register', authLimiter, async (req, res) => {
         [generateId('org'), (organizationName || `Organisation de ${name}`).trim(), userId]
       );
     }
+
+    // Rattache d'éventuels billets déjà émis à cet e-mail ou numéro guinéen
+    const registeredPhoneCompact = compactPhone(phoneCheck.normalized);
+    await tx.execute(
+      `
+        UPDATE tickets
+        SET attendee_user_id = $1,
+            attributed_at = COALESCE(attributed_at, NOW())
+        WHERE attendee_user_id IS NULL
+          AND (
+            (COALESCE(attendee_email, '') <> '' AND LOWER(attendee_email) = $2)
+            OR ($3 <> '' AND COALESCE(attendee_phone, '') <> '' AND REPLACE(REPLACE(attendee_phone, ' ', ''), '-', '') = $3)
+          )
+      `,
+      [userId, normalizedEmail, registeredPhoneCompact]
+    );
 
     await sendNotification(tx, {
       userId,

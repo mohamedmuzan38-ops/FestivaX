@@ -83,6 +83,34 @@ router.patch('/users/:id', requireAuth, requireRole('admin'), async (req, res) =
   res.json({ user: updated });
 });
 
+router.delete('/users/:id', requireAuth, requireRole('admin'), async (req, res) => {
+  const db = getDb();
+  const user = await db.queryOne(
+    'SELECT id, name, email, role, status FROM users WHERE id = $1',
+    [req.params.id]
+  );
+  if (!user) return res.status(404).json({ error: 'Utilisateur introuvable.' });
+
+  if (user.id === req.user.id) {
+    return res.status(400).json({ error: 'Vous ne pouvez pas supprimer votre propre compte administrateur.' });
+  }
+
+  await withTransaction(db, async (tx) => {
+    await tx.execute('DELETE FROM users WHERE id = $1', [user.id]);
+    await logAudit(tx, {
+      actorId: req.user.id,
+      actorEmail: req.user.email,
+      action: 'ADMIN_USER_DELETED',
+      targetType: 'user',
+      targetId: user.id,
+      details: { name: user.name, email: user.email, role: user.role, previousStatus: user.status },
+      ipAddress: req.ip,
+    });
+  });
+
+  res.json({ deleted: true, id: user.id });
+});
+
 router.patch('/events/:id', requireAuth, requireRole('admin'), async (req, res) => {
   const { status } = req.body || {};
   if (!['draft', 'published', 'unpublished', 'cancelled'].includes(status)) {

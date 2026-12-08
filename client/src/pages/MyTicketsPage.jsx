@@ -1,14 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { XCircle, Search } from 'lucide-react';
-import { apiRequest, formatMoney } from '../api/client.js';
+import { Link } from 'react-router-dom';
+import { Search, ShoppingBag, Ticket } from 'lucide-react';
+import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
-import StatusBadge from '../components/StatusBadge.jsx';
 import TicketCard from '../components/TicketCard.jsx';
 
 export default function MyTicketsPage() {
   const { user } = useAuth();
   const [tickets, setTickets] = useState([]);
-  const [orders, setOrders] = useState([]);
   const [lookupOrder, setLookupOrder] = useState('');
   const [lookupEmail, setLookupEmail] = useState('');
   const [transferTarget, setTransferTarget] = useState(null);
@@ -17,14 +16,16 @@ export default function MyTicketsPage() {
   const [error, setError] = useState('');
 
   async function loadMine() {
-    if (!user) return;
+    if (!user) {
+      setTickets([]);
+      setTransferTarget(null);
+      setMessage('');
+      setError('');
+      return;
+    }
     try {
-      const [tData, oData] = await Promise.all([
-        apiRequest('/api/tickets/mine'),
-        apiRequest('/api/orders/mine'),
-      ]);
+      const tData = await apiRequest('/api/tickets/mine');
       setTickets(tData.tickets || []);
-      setOrders(oData.orders || []);
     } catch (err) {
       setError(err.message);
     }
@@ -55,7 +56,10 @@ export default function MyTicketsPage() {
     setError('');
     setMessage('');
     try {
-      const res = await apiRequest(`/api/tickets/${ticketId}/resend`, { method: 'POST' });
+      const res = await apiRequest(`/api/tickets/${ticketId}/resend`, {
+        method: 'POST',
+        ...( !user && lookupEmail ? { body: { email: lookupEmail } } : {} ),
+      });
       setMessage(res.message || `Billet renvoyé à ${res.email}.`);
     } catch (err) {
       setError(err.message);
@@ -80,22 +84,27 @@ export default function MyTicketsPage() {
     }
   }
 
-  async function handleCancelOrder(orderId) {
-    if (!window.confirm('Confirmer l’annulation de cette commande ?')) return;
-    setError('');
-    try {
-      await apiRequest(`/api/orders/${orderId}/cancel`, { method: 'POST', body: {} });
-      setMessage('Commande annulée.');
-      await loadMine();
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
   return (
     <div className="grid" style={{ gap: '1.25rem' }}>
-      <div className="between">
-        <h1 style={{ margin: 0 }}>Mes billets &amp; inscriptions</h1>
+      <div className="between responsive-stack-xs">
+        <div>
+          <h1 style={{ margin: 0 }}>Mes billets</h1>
+          <p className="muted" style={{ margin: '0.25rem 0 0' }}>
+            {user
+              ? 'Uniquement les billets QR dont vous êtes personnellement le bénéficiaire.'
+              : 'Consultez vos billets invité ou connectez-vous pour retrouver vos billets personnels.'}
+          </p>
+        </div>
+        {user && (
+          <div className="space-switch-bar">
+            <span className="btn btn-primary btn-sm" style={{ pointerEvents: 'none' }}>
+              <Ticket size={15} /> Mes billets
+            </span>
+            <Link to="/orders" className="btn btn-secondary btn-sm">
+              <ShoppingBag size={15} /> Mes commandes
+            </Link>
+          </div>
+        )}
       </div>
 
       {error && <div className="alert alert-error">{error}</div>}
@@ -167,7 +176,17 @@ export default function MyTicketsPage() {
 
       {tickets.length === 0 ? (
         <div className="card">
-          <p className="muted" style={{ margin: 0 }}>Aucun billet disponible pour le moment.</p>
+          <p className="muted" style={{ marginTop: 0 }}>
+            Aucun billet personnel disponible pour le moment.
+          </p>
+          {user && (
+            <div className="row responsive-stack-xs">
+              <Link to="/" className="btn btn-coral btn-sm">Découvrir les événements</Link>
+              <Link to="/orders" className="btn btn-secondary btn-sm">
+                <ShoppingBag size={14} /> Voir mes commandes
+              </Link>
+            </div>
+          )}
         </div>
       ) : (
         <div className="grid grid-tickets">
@@ -181,48 +200,6 @@ export default function MyTicketsPage() {
               onTransfer={(id) => setTransferTarget(id)}
             />
           ))}
-        </div>
-      )}
-
-      {orders.length > 0 && (
-        <div className="card">
-          <h2 style={{ marginTop: 0 }}>Historique des commandes</h2>
-          <div className="table-wrap">
-            <table className="responsive-table">
-              <thead>
-                <tr>
-                  <th>Commande</th>
-                  <th>Événement</th>
-                  <th>Montant</th>
-                  <th>Reçu</th>
-                  <th>Statut</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {orders.map((o) => (
-                  <tr key={o.id}>
-                    <td data-label="Commande"><code>{o.order_number}</code></td>
-                    <td data-label="Événement">{o.event_title}</td>
-                    <td data-label="Montant">{formatMoney(o.total_cents, o.currency)}</td>
-                    <td data-label="Reçu">{o.receipt_number || '-'}</td>
-                    <td data-label="Statut"><StatusBadge status={o.status} /></td>
-                    <td data-label="Actions">
-                      {['paid', 'reserved', 'pending_approval'].includes(o.status) && (
-                        <button
-                          type="button"
-                          className="btn btn-danger btn-sm"
-                          onClick={() => handleCancelOrder(o.id)}
-                        >
-                          <XCircle size={14} /> Annuler
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
         </div>
       )}
     </div>

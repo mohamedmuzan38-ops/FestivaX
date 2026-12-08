@@ -391,7 +391,10 @@ export async function dispatchTicketDelivery({
   let phoneResult = { delivered: false, simulated: true, provider: 'none' };
 
   const targetEmail = String(
-    ticket.attendee_email || (fallbackToBuyerEmail ? order?.buyer_email : '') || ''
+    ticket.attendee_email ||
+      ticket.attendee_account_email ||
+      (fallbackToBuyerEmail && !ticket.attendee_user_id ? order?.buyer_email : '') ||
+      ''
   ).trim();
 
   // Prépare PDF + PNG uniquement si un fournisseur réel e-mail est actif hors test
@@ -489,10 +492,12 @@ export async function dispatchOrderDeliveries(db, orderId, publicOrigin = '') {
   const rows = await db.queryAll(
     `
       SELECT t.*, tt.name AS ticket_type_name, tt.tier AS ticket_tier, tt.perks_json AS ticket_perks_json,
-        e.title AS event_title, e.start_at AS event_start_at, e.location_name, e.address
+        e.title AS event_title, e.start_at AS event_start_at, e.location_name, e.address,
+        u_att.email AS attendee_account_email
       FROM tickets t
       JOIN ticket_types tt ON tt.id = t.ticket_type_id
       JOIN events e ON e.id = t.event_id
+      LEFT JOIN users u_att ON u_att.id = t.attendee_user_id
       WHERE t.order_id = $1 AND t.status IN ('valid', 'used')
     `,
     [orderId]
@@ -505,11 +510,14 @@ export async function dispatchOrderDeliveries(db, orderId, publicOrigin = '') {
       ticket_tier: row.ticket_tier || 'standard',
       ticket_perks: parsePerksJson(row.ticket_perks_json),
     };
+    const isOtherRegisteredUser = Boolean(
+      row.attendee_user_id && order.user_id && row.attendee_user_id !== order.user_id
+    );
     const res = await dispatchTicketDelivery({
       ticket,
       order,
       publicOrigin,
-      fallbackToBuyerEmail: true,
+      fallbackToBuyerEmail: !isOtherRegisteredUser,
     });
     results.push(res);
   }

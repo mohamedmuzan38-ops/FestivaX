@@ -232,10 +232,10 @@ export async function seedIfEmpty(db = getDb()) {
       `
         INSERT INTO tickets (
           id, ticket_number, order_id, event_id, ticket_type_id,
-          attendee_name, attendee_email, attendee_phone, qr_token, share_token, status
-        ) VALUES ($1, 'EVT-2026-0001', $2, $3, $4, 'Amira Benali', 'participant@evt.local', '+33 6 99 88 77 66', $5, $6, 'valid')
+          attendee_name, attendee_email, attendee_phone, attendee_user_id, attributed_at, qr_token, share_token, status
+        ) VALUES ($1, 'EVT-2026-0001', $2, $3, $4, 'Amira Benali', 'participant@evt.local', '+33 6 99 88 77 66', $5, NOW(), $6, $7, 'valid')
       `,
-      [tkt1, ord1, evt1, tt1Early, generateQrToken(tkt1, evt1), generateShareToken()]
+      [tkt1, ord1, evt1, tt1Early, partId, generateQrToken(tkt1, evt1), generateShareToken()]
     );
 
     const ord2 = 'ord_demo_2';
@@ -254,10 +254,10 @@ export async function seedIfEmpty(db = getDb()) {
       `
         INSERT INTO tickets (
           id, ticket_number, order_id, event_id, ticket_type_id,
-          attendee_name, attendee_email, attendee_phone, qr_token, share_token, status
-        ) VALUES ($1, 'EVT-2026-0002', $2, $3, 'tt_atelier_free', 'Amira Benali', 'participant@evt.local', '+33 6 99 88 77 66', $4, $5, 'valid')
+          attendee_name, attendee_email, attendee_phone, attendee_user_id, attributed_at, qr_token, share_token, status
+        ) VALUES ($1, 'EVT-2026-0002', $2, $3, 'tt_atelier_free', 'Amira Benali', 'participant@evt.local', '+33 6 99 88 77 66', $4, NOW(), $5, $6, 'valid')
       `,
-      [tkt2, ord2, evt3, generateQrToken(tkt2, evt3), generateShareToken()]
+      [tkt2, ord2, evt3, partId, generateQrToken(tkt2, evt3), generateShareToken()]
     );
   });
 

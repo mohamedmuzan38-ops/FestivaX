@@ -7,10 +7,110 @@ import { releaseExpiredReservations } from '../services/reservationService.js';
 import { notifyWaitlistIfAvailable, sendNotification } from '../services/notificationService.js';
 import { dispatchOrderDeliveries, resolvePublicOrigin } from '../services/deliveryService.js';
 import { logAudit } from '../services/auditService.js';
+import { resolveHttpError } from '../middleware/errorHandler.js';
 import { validateGuineaPhone } from '../utils/phone.js';
-import { ATTENDEE_IS_REGISTERED_SQL, parseTicketRow } from '../utils/ticketHelpers.js';
+import {
+  ATTENDEE_IS_REGISTERED_SQL,
+  findRegisteredUserForAttendee,
+  parseTicketRow,
+} from '../utils/ticketHelpers.js';
 
 const router = express.Router();
+
+async function resolveBeneficiaryForTicket(db, ticket, order) {
+  if (
+    !ticket.is_gift &&
+    order.user_id &&
+    (!ticket.attendee_email ||
+      ticket.attendee_email.toLowerCase() === String(order.buyer_email || '').toLowerCase())
+  ) {
+    const owner = await db.queryOne(
+      "SELECT id, name, email, phone FROM users WHERE id = $1 AND status = 'active'",
+      [order.user_id]
+    );
+    if (owner) return owner;
+  }
+  return findRegisteredUserForAttendee(db, {
+    email: ticket.attendee_email,
+    phone: ticket.attendee_phone,
+  });
+}
+
+async function attributeValidOrderTickets(db, order, event, tickets) {
+  const attributions = [];
+  let ownCount = 0;
+
+  for (const t of tickets) {
+    const beneficiaryUser = await resolveBeneficiaryForTicket(db, t, order);
+    const beneficiaryUserId = beneficiaryUser?.id || null;
+
+    await db.execute(
+      `
+        UPDATE tickets
+        SET status = 'valid',
+            attendee_user_id = $1,
+            attributed_at = COALESCE(attributed_at, NOW())
+        WHERE id = $2
+      `,
+      [beneficiaryUserId, t.id]
+    );
+
+    const isRecipientOther = Boolean(
+      t.is_gift ||
+        (beneficiaryUserId && order.user_id && beneficiaryUserId !== order.user_id) ||
+        (t.attendee_email &&
+          order.buyer_email &&
+          t.attendee_email.toLowerCase() !== order.buyer_email.toLowerCase())
+    );
+
+    if (!isRecipientOther) {
+      ownCount += 1;
+    } else {
+      const channel = ['sms', 'whatsapp', 'email'].includes(t.delivery_channel) ? t.delivery_channel : 'email';
+      const recipient = t.attendee_email || beneficiaryUser?.email || t.attendee_phone || order.buyer_email;
+      await sendNotification(db, {
+        eventId: event.id,
+        userId: beneficiaryUserId,
+        recipientEmail: recipient,
+        channel,
+        type: 'ticket_gifted',
+        subject: `${order.buyer_name} vous a attribué un billet pour ${event.title}`,
+        body: beneficiaryUserId
+          ? `Bonjour ${t.attendee_name}, votre billet ${t.ticket_number} est prêt et rattaché à votre compte dans « Mes billets » (ou via /ticket/${t.share_token}).`
+          : `Bonjour ${t.attendee_name}, votre billet ${t.ticket_number} est prêt ! Accédez à votre QR code et PDF via votre lien sécurisé : /ticket/${t.share_token}`,
+      });
+    }
+
+    attributions.push({
+      ticketId: t.id,
+      ticketNumber: t.ticket_number,
+      attendeeName: t.attendee_name,
+      attendeeUserId: beneficiaryUserId,
+      isGift: Boolean(t.is_gift),
+    });
+  }
+
+  await sendNotification(db, {
+    eventId: event.id,
+    userId: order.user_id,
+    recipientEmail: order.buyer_email,
+    type: 'ticket_issued',
+    subject: `Confirmation de votre commande ${order.order_number} - ${event.title}`,
+    body:
+      ownCount > 0
+        ? `Commande ${order.order_number} confirmée (${tickets.length} billet(s)). Retrouvez vos billets personnels dans « Mes billets » et vos achats dans « Mes commandes ».`
+        : `Commande ${order.order_number} confirmée (${tickets.length} billet(s) attribué(s) aux bénéficiaires). Retrouvez le récapitulatif dans « Mes commandes ».`,
+  });
+
+  await logAudit(db, {
+    actorId: order.user_id || null,
+    actorEmail: order.buyer_email,
+    action: 'TICKETS_ATTRIBUTED',
+    targetType: 'order',
+    targetId: order.id,
+    details: { orderNumber: order.order_number, attributions },
+  });
+}
 
 async function issueOrderTickets(db, order, event) {
   const tickets = await db.queryAll('SELECT * FROM tickets WHERE order_id = $1', [order.id]);
@@ -34,30 +134,7 @@ async function issueOrderTickets(db, order, event) {
   );
 
   if (nextTicketStatus === 'valid') {
-    await sendNotification(db, {
-      eventId: event.id,
-      userId: order.user_id,
-      recipientEmail: order.buyer_email,
-      type: 'ticket_issued',
-      subject: `Vos billets pour ${event.title}`,
-      body: `Commande ${order.order_number} confirmée (${tickets.length} billet(s)). Retrouvez vos QR codes dans votre espace participant.`,
-    });
-
-    for (const t of tickets) {
-      if (t.is_gift || (t.attendee_email && t.attendee_email.toLowerCase() !== order.buyer_email.toLowerCase())) {
-        const channel = ['sms', 'whatsapp', 'email'].includes(t.delivery_channel) ? t.delivery_channel : 'email';
-        const recipient = t.attendee_email || t.attendee_phone || order.buyer_email;
-        await sendNotification(db, {
-          eventId: event.id,
-          userId: null,
-          recipientEmail: recipient,
-          channel,
-          type: 'ticket_gifted',
-          subject: `${order.buyer_name} vous a offert un billet pour ${event.title}`,
-          body: `Bonjour ${t.attendee_name}, votre billet ${t.ticket_number} est prêt ! Accédez à votre QR code et PDF via votre lien sécurisé : /ticket/${t.share_token}`,
-        });
-      }
-    }
+    await attributeValidOrderTickets(db, order, event, tickets);
   } else {
     await sendNotification(db, {
       eventId: event.id,
@@ -343,7 +420,8 @@ router.post('/reserve', optionalAuth, async (req, res) => {
 
     res.status(201).json({ ...result, deliveries });
   } catch (err) {
-    res.status(err.status || 500).json({ error: err.message, soldOut: Boolean(err.soldOut) });
+    const { status, message } = resolveHttpError(err);
+    res.status(status).json({ error: message, soldOut: Boolean(err.soldOut) });
   }
 });
 
@@ -436,7 +514,8 @@ router.post('/:id/pay', optionalAuth, async (req, res) => {
     const { alreadyPaid, ...payload } = result;
     res.json({ ...payload, deliveries });
   } catch (err) {
-    res.status(err.status || 500).json({ error: err.message });
+    const { status, message } = resolveHttpError(err);
+    res.status(status).json({ error: message });
   }
 });
 
@@ -451,7 +530,11 @@ router.post('/:id/approve', requireAuth, async (req, res) => {
   await withTransaction(db, async (tx) => {
     const event = await tx.queryOne('SELECT * FROM events WHERE id = $1', [order.event_id]);
     await tx.execute("UPDATE orders SET status = 'paid', updated_at = NOW() WHERE id = $1", [order.id]);
-    await tx.execute("UPDATE tickets SET status = 'valid' WHERE order_id = $1 AND status = 'pending'", [order.id]);
+    const pendingTickets = await tx.queryAll(
+      "SELECT * FROM tickets WHERE order_id = $1 AND status = 'pending'",
+      [order.id]
+    );
+    await attributeValidOrderTickets(tx, order, event, pendingTickets);
     await sendNotification(tx, {
       eventId: event.id,
       userId: order.user_id,
@@ -544,7 +627,8 @@ router.get('/mine', requireAuth, async (req, res) => {
   const db = getDb();
   const orders = await db.queryAll(
     `
-      SELECT o.*, e.title AS event_title, e.start_at AS event_start_at, e.location_name,
+      SELECT o.*, e.title AS event_title, e.start_at AS event_start_at, e.end_at AS event_end_at,
+        e.location_name, e.address,
         p.receipt_number, p.reference AS payment_reference, p.status AS payment_status
       FROM orders o
       JOIN events e ON e.id = o.event_id
@@ -554,7 +638,71 @@ router.get('/mine', requireAuth, async (req, res) => {
     `,
     [req.user.id, req.user.email.toLowerCase()]
   );
-  res.json({ orders });
+
+  if (orders.length === 0) {
+    return res.json({ orders: [] });
+  }
+
+  const orderIds = orders.map((o) => o.id);
+  const rawItems = await db.queryAll(
+    `
+      SELECT t.id, t.order_id, t.ticket_number, t.attendee_name, t.attendee_email, t.attendee_phone,
+        t.attendee_user_id, t.attributed_at, t.is_gift, t.delivery_channel, t.status, t.share_token,
+        tt.name AS ticket_type_name, tt.tier AS ticket_tier, tt.price_cents,
+        ${ATTENDEE_IS_REGISTERED_SQL}
+      FROM tickets t
+      JOIN ticket_types tt ON tt.id = t.ticket_type_id
+      WHERE t.order_id = ANY($1::text[])
+      ORDER BY t.created_at ASC
+    `,
+    [orderIds]
+  );
+
+  const userEmail = req.user.email.toLowerCase();
+  const itemsByOrder = new Map();
+  for (const row of rawItems) {
+    const parsed = parseTicketRow(row);
+    const isOwnTicket = Boolean(
+      parsed.attendee_user_id === req.user.id ||
+        (!parsed.attendee_user_id &&
+          !parsed.is_gift &&
+          parsed.attendee_email &&
+          parsed.attendee_email.toLowerCase() === userEmail)
+    );
+    const list = itemsByOrder.get(row.order_id) || [];
+    list.push({
+      id: parsed.id,
+      ticket_number: parsed.ticket_number,
+      attendee_name: parsed.attendee_name,
+      attendee_email: parsed.attendee_email,
+      attendee_phone: parsed.attendee_phone,
+      ticket_type_name: parsed.ticket_type_name,
+      ticket_tier: parsed.ticket_tier,
+      price_cents: parsed.price_cents,
+      status: parsed.status,
+      is_gift: parsed.is_gift,
+      delivery_channel: parsed.delivery_channel,
+      attributed_at: parsed.attributed_at,
+      attendee_is_registered: parsed.attendee_is_registered,
+      is_own_ticket: isOwnTicket,
+      // Ne jamais exposer le QR d'un autre bénéficiaire dans Mes commandes ;
+      // le lien de partage sans compte reste disponible uniquement si le bénéficiaire n'est pas inscrit.
+      share_token: !isOwnTicket && !parsed.attendee_is_registered && parsed.status === 'valid'
+        ? parsed.share_token
+        : null,
+    });
+    itemsByOrder.set(row.order_id, list);
+  }
+
+  const enriched = orders.map((o) => {
+    const items = itemsByOrder.get(o.id) || [];
+    return {
+      ...o,
+      tickets_count: items.length,
+      items,
+    };
+  });
+  res.json({ orders: enriched });
 });
 
 router.get('/:id', optionalAuth, async (req, res) => {
@@ -572,6 +720,20 @@ router.get('/:id', optionalAuth, async (req, res) => {
   );
   if (!order) return res.status(404).json({ error: 'Commande introuvable.' });
 
+  if (req.user) {
+    const isBuyer =
+      req.user.id === order.user_id ||
+      req.user.email.toLowerCase() === String(order.buyer_email || '').toLowerCase();
+    if (!isBuyer) {
+      const access = await getEventAccess(db, order.event_id, req.user);
+      if (!access.isCoOrganizer) {
+        return res.status(403).json({ error: 'Accès refusé à cette commande.' });
+      }
+    }
+  } else if (order.user_id && !order.is_guest) {
+    return res.status(401).json({ error: 'Authentification requise pour consulter cette commande.' });
+  }
+
   const rawTickets = await db.queryAll(
     `
       SELECT t.*, tt.name AS ticket_type_name, tt.tier AS ticket_tier,
@@ -583,7 +745,23 @@ router.get('/:id', optionalAuth, async (req, res) => {
     `,
     [order.id]
   );
-  const tickets = rawTickets.map(parseTicketRow);
+  const tickets = rawTickets.map((row) => {
+    const parsed = parseTicketRow(row);
+    const belongsToOtherRegisteredUser = Boolean(
+      parsed.attendee_user_id && (!req.user || parsed.attendee_user_id !== req.user.id)
+    );
+    const isGiftForOther = Boolean(
+      parsed.is_gift && req.user && (!parsed.attendee_user_id || parsed.attendee_user_id !== req.user.id)
+    );
+    if (belongsToOtherRegisteredUser || isGiftForOther) {
+      return {
+        ...parsed,
+        qr_token: null,
+        share_token: parsed.attendee_is_registered ? null : parsed.share_token,
+      };
+    }
+    return parsed;
+  });
   res.json({ order, tickets });
 });
 
@@ -601,10 +779,11 @@ router.post('/waitlist', optionalAuth, async (req, res) => {
   }
   const db = getDb();
   const id = generateId('wl');
-  await db.execute(
+  const inserted = await db.execute(
     `
       INSERT INTO waitlist (id, event_id, ticket_type_id, name, email, phone, quantity, status)
       VALUES ($1, $2, $3, $4, $5, $6, $7, 'waiting')
+      RETURNING *
     `,
     [
       id,
@@ -616,7 +795,7 @@ router.post('/waitlist', optionalAuth, async (req, res) => {
       Number(quantity),
     ]
   );
-  const entry = await db.queryOne('SELECT * FROM waitlist WHERE id = $1', [id]);
+  const entry = inserted.rows[0] || (await db.queryOne('SELECT * FROM waitlist WHERE id = $1', [id]));
   res.status(201).json({ entry });
 });
 

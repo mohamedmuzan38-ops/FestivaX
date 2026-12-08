@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { apiRequest, formatDate, formatMoney } from '../api/client.js';
+import { useAuth } from '../context/AuthContext.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 
 export default function AdminPage() {
+  const { user: currentUser } = useAuth();
   const [data, setData] = useState(null);
   const [settings, setSettings] = useState({});
   const [msg, setMsg] = useState('');
@@ -23,23 +25,62 @@ export default function AdminPage() {
   }, []);
 
   async function toggleUserStatus(u) {
-    const next = u.status === 'active' ? 'suspended' : 'active';
-    await apiRequest(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { status: next } });
-    await loadOverview();
+    setErr('');
+    setMsg('');
+    try {
+      const next = u.status === 'active' ? 'suspended' : 'active';
+      await apiRequest(`/api/admin/users/${u.id}`, { method: 'PATCH', body: { status: next } });
+      setMsg(`Statut de "${u.name}" mis à jour (${next}).`);
+      await loadOverview();
+    } catch (e) {
+      setErr(e.message);
+    }
+  }
+
+  async function deleteUser(u) {
+    const warning =
+      u.role === 'organizer'
+        ? `Supprimer définitivement l’utilisateur "${u.name}" (${u.email}) ? Ses événements et données associées seront également supprimés.`
+        : `Supprimer définitivement l’utilisateur "${u.name}" (${u.email}) ?`;
+    if (!window.confirm(warning)) {
+      return;
+    }
+    setErr('');
+    setMsg('');
+    try {
+      await apiRequest(`/api/admin/users/${u.id}`, { method: 'DELETE' });
+      setMsg(`Utilisateur "${u.name}" supprimé.`);
+      await loadOverview();
+    } catch (e) {
+      setErr(e.message);
+    }
   }
 
   async function saveSettings(e) {
     e.preventDefault();
-    await apiRequest('/api/admin/settings', { method: 'PUT', body: settings });
-    setMsg('Paramètres plateforme enregistrés.');
+    setErr('');
+    setMsg('');
+    try {
+      await apiRequest('/api/admin/settings', { method: 'PUT', body: settings });
+      setMsg('Paramètres plateforme enregistrés.');
+    } catch (e) {
+      setErr(e.message);
+    }
   }
 
   async function resolveDispute(id, status) {
-    await apiRequest(`/api/admin/disputes/${id}`, {
-      method: 'PATCH',
-      body: { status, resolutionNote: status === 'approved' ? 'Remboursement approuvé par admin' : 'Rejeté' },
-    });
-    await loadOverview();
+    setErr('');
+    setMsg('');
+    try {
+      await apiRequest(`/api/admin/disputes/${id}`, {
+        method: 'PATCH',
+        body: { status, resolutionNote: status === 'approved' ? 'Remboursement approuvé par admin' : 'Rejeté' },
+      });
+      setMsg(status === 'approved' ? 'Litige approuvé et remboursé.' : 'Litige rejeté.');
+      await loadOverview();
+    } catch (e) {
+      setErr(e.message);
+    }
   }
 
   async function moderateEvent(ev, status) {
@@ -76,12 +117,13 @@ export default function AdminPage() {
     }
   }
 
-  if (err) return <div className="alert alert-error">{err}</div>;
+  if (!data && err) return <div className="alert alert-error">{err}</div>;
   if (!data) return <p className="muted">Chargement du panneau d’administration...</p>;
 
   return (
     <div className="grid" style={{ gap: '1.25rem' }}>
       <h1 style={{ margin: 0 }}>Administration globale</h1>
+      {err && <div className="alert alert-error">{err}</div>}
       {msg && <div className="alert alert-success">{msg}</div>}
 
       <form className="card" onSubmit={saveSettings}>
@@ -190,10 +232,19 @@ export default function AdminPage() {
                   <td data-label="E-mail">{u.email}</td>
                   <td data-label="Rôle"><span className="badge badge-info">{u.role}</span></td>
                   <td data-label="Statut"><StatusBadge status={u.status} /></td>
-                  <td data-label="Action">
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => toggleUserStatus(u)}>
-                      {u.status === 'active' ? 'Suspendre' : 'Réactiver'}
-                    </button>
+                  <td data-label="Action" className="row">
+                    {currentUser?.id === u.id ? (
+                      <span className="muted" style={{ fontSize: '0.82rem' }}>Compte connecté</span>
+                    ) : (
+                      <>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => toggleUserStatus(u)}>
+                          {u.status === 'active' ? 'Suspendre' : 'Réactiver'}
+                        </button>
+                        <button type="button" className="btn btn-danger btn-sm" onClick={() => deleteUser(u)}>
+                          Supprimer
+                        </button>
+                      </>
+                    )}
                   </td>
                 </tr>
               ))}

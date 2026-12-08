@@ -30,10 +30,11 @@ export function getActiveSchema() {
   return activeTestSchema || 'public';
 }
 
-async function applySearchPath(client) {
+async function applySearchPath(client, local = false) {
   if (activeTestSchema) {
     assertValidSchemaName(activeTestSchema);
-    await client.query(`SET search_path TO "${activeTestSchema}"`);
+    const scope = local ? 'LOCAL ' : '';
+    await client.query(`SET ${scope}search_path TO "${activeTestSchema}"`);
   }
 }
 
@@ -47,8 +48,20 @@ function createRunner(client = null) {
     }
     const pooledClient = await postgresPool.connect();
     try {
-      await applySearchPath(pooledClient);
-      return await pooledClient.query(sql, params);
+      // En mode Transaction Pooler (Supabase :6543), BEGIN + SET LOCAL garantit
+      // que le search_path du schéma de test reste actif sur la requête exécutée.
+      await pooledClient.query('BEGIN');
+      await applySearchPath(pooledClient, true);
+      const res = await pooledClient.query(sql, params);
+      await pooledClient.query('COMMIT');
+      return res;
+    } catch (err) {
+      try {
+        await pooledClient.query('ROLLBACK');
+      } catch {
+        // ignore rollback error
+      }
+      throw err;
     } finally {
       pooledClient.release();
     }
@@ -95,18 +108,39 @@ export async function initSchema({ force = false } = {}) {
   const client = await postgresPool.connect();
 
   try {
-    await applySearchPath(client);
+    await client.query('BEGIN');
+    await applySearchPath(client, true);
 
     if (!force) {
       const existing = await client.query("SELECT to_regclass('users') AS tbl");
       if (existing.rows[0]?.tbl) {
+        // Migration idempotente pour les bases existantes (attribution bénéficiaire)
+        await client.query(`
+          ALTER TABLE tickets ADD COLUMN IF NOT EXISTS attendee_user_id TEXT REFERENCES users(id) ON DELETE SET NULL;
+          ALTER TABLE tickets ADD COLUMN IF NOT EXISTS attributed_at TIMESTAMPTZ;
+          CREATE INDEX IF NOT EXISTS idx_tickets_attendee_user ON tickets (attendee_user_id);
+          UPDATE tickets t
+          SET attendee_user_id = u.id,
+              attributed_at = COALESCE(t.attributed_at, t.created_at)
+          FROM users u
+          WHERE t.attendee_user_id IS NULL
+            AND t.status IN ('valid', 'used')
+            AND u.status = 'active'
+            AND (
+              (COALESCE(t.attendee_email, '') <> '' AND LOWER(u.email) = LOWER(t.attendee_email))
+              OR (
+                COALESCE(t.attendee_phone, '') <> ''
+                AND REPLACE(REPLACE(COALESCE(u.phone, ''), ' ', ''), '-', '') = REPLACE(REPLACE(t.attendee_phone, ' ', ''), '-', '')
+              )
+            );
+        `);
+        await client.query('COMMIT');
         schemaInitializedFor.add(schemaKey);
         return;
       }
     }
 
     const schemaSql = fs.readFileSync(schemaSqlPath, 'utf8');
-    await client.query('BEGIN');
     await client.query(schemaSql);
 
     const defaults = [
@@ -167,7 +201,7 @@ export async function withTransaction(dbOrFn, maybeFn) {
   const client = await postgresPool.connect();
   try {
     await client.query('BEGIN');
-    await applySearchPath(client);
+    await applySearchPath(client, true);
     const tx = createRunner(client);
     const result = await fn(tx);
     await client.query('COMMIT');
