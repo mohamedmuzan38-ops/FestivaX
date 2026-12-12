@@ -1184,7 +1184,7 @@ export default function OrganizerDashboardPage() {
                     <div className="field">
                       <label className="label">Rôle</label>
                       <select className="select" value={teamForm.role} onChange={(e) => setTeamForm({ ...teamForm, role: e.target.value })}>
-                        <option value="scanner">Agent de contrôle (Scanner)</option>
+                        <option value="scanner">Agent de billetterie (Scanner &amp; Encaissement)</option>
                         <option value="co_organizer">Co-organisateur</option>
                       </select>
                     </div>

@@ -135,14 +135,37 @@ test('Auth, RBAC, création événement, réservation groupée, paiement et PDF'
   });
   assert.equal(oversell.status, 409);
 
-  // Paiement et génération PDF
-  const payRes = await api(`/api/orders/${reserveRes.data.order.id}/pay`, {
+  // Paiement : toute simulation directe (/pay) est bloquée (400) ; paiement sur place + encaissement agent requis
+  const badMethod = await api(`/api/orders/${reserveRes.data.order.id}/pay`, {
     method: 'POST',
     body: { method: 'card' },
+  });
+  assert.equal(badMethod.status, 400);
+
+  const simBlocked = await api(`/api/orders/${reserveRes.data.order.id}/pay`, {
+    method: 'POST',
+    body: { method: 'mobile_money' },
+  });
+  assert.equal(simBlocked.status, 400);
+
+  assert.equal(reserveRes.data.tickets[0].qr_token, null);
+
+  const selectOnsite = await api('/api/payments/onsite/select', {
+    method: 'POST',
+    body: { orderId: reserveRes.data.order.id },
+  });
+  assert.equal(selectOnsite.status, 200);
+  assert.equal(selectOnsite.data.order.status, 'pending_payment');
+
+  const payRes = await api(`/api/payments/onsite/${reserveRes.data.order.id}/confirm`, {
+    method: 'POST',
+    token: orgaToken,
+    body: { onsiteMethod: 'Espèces' },
   });
   assert.equal(payRes.status, 200);
   assert.equal(payRes.data.order.status, 'paid');
   assert.equal(payRes.data.tickets[0].status, 'valid');
+  assert.ok(payRes.data.tickets[0].qr_token);
 
   const pdfRes = await api(`/api/tickets/${payRes.data.tickets[0].id}/pdf`);
   assert.equal(pdfRes.status, 200);
@@ -519,14 +542,22 @@ test('Catégories Standard, VIP et VVIP avec avantages, disponibilité, QR uniqu
   });
   assert.equal(reserve.status, 201);
   assert.equal(reserve.data.tickets.length, 3);
-  const uniqueQr = new Set(reserve.data.tickets.map((t) => t.qr_token));
-  assert.equal(uniqueQr.size, 3);
+  assert.equal(reserve.data.tickets.every((t) => t.qr_token === null), true);
 
-  const pay = await api(`/api/orders/${reserve.data.order.id}/pay`, {
+  const selOnsite = await api('/api/payments/onsite/select', {
     method: 'POST',
-    body: { method: 'mobile_money' },
+    body: { orderId: reserve.data.order.id },
+  });
+  assert.equal(selOnsite.status, 200);
+
+  const pay = await api(`/api/payments/onsite/${reserve.data.order.id}/confirm`, {
+    method: 'POST',
+    token: orgaToken,
+    body: { onsiteMethod: 'Orange Money', transactionReference: 'OM-TEST-006' },
   });
   assert.equal(pay.status, 200);
+  const uniqueQrAfter = new Set(pay.data.tickets.map((t) => t.qr_token).filter(Boolean));
+  assert.equal(uniqueQrAfter.size, 3);
 
   const orderView = await api(`/api/orders/${reserve.data.order.id}`);
   assert.equal(orderView.status, 200);
@@ -623,11 +654,18 @@ test('Achat pour un tiers (sans compte, e-mail facultatif), achat mixte, lien s�
   const pdfBeforePay = await api(`/api/tickets/share/${giftTicketBeforePay.share_token}/pdf`);
   assert.equal(pdfBeforePay.status, 403);
 
-  // Paiement par Mohamed
-  const pay = await api(`/api/orders/${reserve.data.order.id}/pay`, {
+  // Sélection paiement sur place puis encaissement par agent autorisé
+  const sel7 = await api('/api/payments/onsite/select', {
     method: 'POST',
     token: partToken,
-    body: { method: 'mobile_money' },
+    body: { orderId: reserve.data.order.id },
+  });
+  assert.equal(sel7.status, 200);
+
+  const pay = await api(`/api/payments/onsite/${reserve.data.order.id}/confirm`, {
+    method: 'POST',
+    token: orgaToken,
+    body: { onsiteMethod: 'Espèces' },
   });
   assert.equal(pay.status, 200);
   assert.equal(pay.data.deliveries.length, 2);
@@ -870,16 +908,23 @@ test('Séparation Mes billets / Mes commandes, attribution automatique et sécur
   });
   assert.equal(reserveRes.status, 201);
   assert.equal(reserveRes.data.tickets.length, 3);
-  const qrTokens = reserveRes.data.tickets.map((t) => t.qr_token);
-  assert.equal(new Set(qrTokens).size, 3);
+  assert.equal(reserveRes.data.tickets.every((t) => t.qr_token === null), true);
 
-  const payRes = await api(`/api/orders/${reserveRes.data.order.id}/pay`, {
+  const sel10 = await api('/api/payments/onsite/select', {
     method: 'POST',
     token: mohamedToken,
-    body: { method: 'mobile_money' },
+    body: { orderId: reserveRes.data.order.id },
+  });
+  assert.equal(sel10.status, 200);
+
+  const payRes = await api(`/api/payments/onsite/${reserveRes.data.order.id}/confirm`, {
+    method: 'POST',
+    token: orgaToken,
+    body: { onsiteMethod: 'MTN Mobile Money', transactionReference: 'MTN-NIMBA-10' },
   });
   assert.equal(payRes.status, 200);
   assert.equal(payRes.data.order.status, 'paid');
+  assert.equal(new Set(payRes.data.tickets.map((t) => t.qr_token).filter(Boolean)).size, 3);
 
   // 1. MES BILLETS : Mohamed ne voit QUE son propre billet (ni celui d'Ibrahima, ni celui de Fanta)
   const mohamedTickets = await api('/api/tickets/mine', { token: mohamedToken });

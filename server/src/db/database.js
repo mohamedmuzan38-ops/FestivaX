@@ -114,11 +114,36 @@ export async function initSchema({ force = false } = {}) {
     if (!force) {
       const existing = await client.query("SELECT to_regclass('users') AS tbl");
       if (existing.rows[0]?.tbl) {
-        // Migration idempotente pour les bases existantes (attribution bénéficiaire)
+        // Migration idempotente pour les bases existantes (attribution bénéficiaire & paiements)
         await client.query(`
           ALTER TABLE tickets ADD COLUMN IF NOT EXISTS attendee_user_id TEXT REFERENCES users(id) ON DELETE SET NULL;
           ALTER TABLE tickets ADD COLUMN IF NOT EXISTS attributed_at TIMESTAMPTZ;
           CREATE INDEX IF NOT EXISTS idx_tickets_attendee_user ON tickets (attendee_user_id);
+
+          ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_channel TEXT DEFAULT '';
+          ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_operator TEXT DEFAULT '';
+          ALTER TABLE orders ADD COLUMN IF NOT EXISTS payer_phone TEXT DEFAULT '';
+          ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_reference TEXT DEFAULT '';
+          ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
+
+          ALTER TABLE payments ADD COLUMN IF NOT EXISTS external_reference TEXT DEFAULT '';
+          ALTER TABLE payments ADD COLUMN IF NOT EXISTS channel TEXT DEFAULT 'online_mobile_money';
+          UPDATE payments SET channel = 'online_mobile_money' WHERE channel = 'online';
+          ALTER TABLE payments ADD COLUMN IF NOT EXISTS operator TEXT DEFAULT '';
+          ALTER TABLE payments ADD COLUMN IF NOT EXISTS payer_phone TEXT DEFAULT '';
+          ALTER TABLE payments ADD COLUMN IF NOT EXISTS agent_id TEXT REFERENCES users(id) ON DELETE SET NULL;
+          ALTER TABLE payments ADD COLUMN IF NOT EXISTS agent_name TEXT DEFAULT '';
+          ALTER TABLE payments ADD COLUMN IF NOT EXISTS verified_via TEXT DEFAULT '';
+          ALTER TABLE payments ADD COLUMN IF NOT EXISTS raw_payload_json TEXT NOT NULL DEFAULT '{}';
+          ALTER TABLE payments ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ;
+          CREATE INDEX IF NOT EXISTS idx_payments_agent ON payments (agent_id);
+          CREATE INDEX IF NOT EXISTS idx_payments_channel ON payments (channel, status);
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_ext_ref ON payments (external_reference) WHERE COALESCE(external_reference, '') <> '';
+
+          INSERT INTO platform_settings (key, value)
+          VALUES ('onsite_payment_methods', 'Espèces, Orange Money, MTN Mobile Money')
+          ON CONFLICT (key) DO NOTHING;
+
           UPDATE tickets t
           SET attendee_user_id = u.id,
               attributed_at = COALESCE(t.attributed_at, t.created_at)
@@ -148,6 +173,7 @@ export async function initSchema({ force = false } = {}) {
       ['tax_percent', '20'],
       ['currency', 'GNF'],
       ['default_language', 'fr'],
+      ['onsite_payment_methods', 'Espèces, Orange Money, MTN Mobile Money'],
       ['email_confirmation_subject', 'Confirmation de votre inscription - {{event_title}}'],
     ];
     for (const [k, v] of defaults) {

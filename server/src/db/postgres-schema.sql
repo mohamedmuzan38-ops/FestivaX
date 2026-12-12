@@ -121,7 +121,12 @@ CREATE TABLE IF NOT EXISTS orders (
   total_cents INTEGER NOT NULL DEFAULT 0,
   currency TEXT NOT NULL DEFAULT 'GNF',
   status TEXT NOT NULL DEFAULT 'reserved',
-  payment_method TEXT NOT NULL DEFAULT 'card',
+  payment_method TEXT NOT NULL DEFAULT 'mobile_money',
+  payment_channel TEXT DEFAULT '',
+  payment_operator TEXT DEFAULT '',
+  payer_phone TEXT DEFAULT '',
+  payment_reference TEXT DEFAULT '',
+  paid_at TIMESTAMPTZ,
   reserved_until TIMESTAMPTZ,
   custom_answers_json TEXT NOT NULL DEFAULT '{}',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -154,13 +159,22 @@ CREATE TABLE IF NOT EXISTS tickets (
 CREATE TABLE IF NOT EXISTS payments (
   id TEXT PRIMARY KEY,
   order_id TEXT NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-  provider TEXT NOT NULL DEFAULT 'evt-pay-sim',
+  provider TEXT NOT NULL DEFAULT 'onsite-agent',
   reference TEXT NOT NULL UNIQUE,
-  method TEXT NOT NULL DEFAULT 'card',
+  external_reference TEXT DEFAULT '',
+  method TEXT NOT NULL DEFAULT 'mobile_money',
+  channel TEXT DEFAULT 'online_mobile_money',
+  operator TEXT DEFAULT '',
+  payer_phone TEXT DEFAULT '',
+  agent_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  agent_name TEXT DEFAULT '',
+  verified_via TEXT DEFAULT '',
+  raw_payload_json TEXT NOT NULL DEFAULT '{}',
   amount_cents INTEGER NOT NULL DEFAULT 0,
   currency TEXT NOT NULL DEFAULT 'GNF',
   status TEXT NOT NULL DEFAULT 'pending',
   receipt_number TEXT,
+  paid_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -251,6 +265,9 @@ CREATE INDEX IF NOT EXISTS idx_tickets_order ON tickets (order_id);
 CREATE INDEX IF NOT EXISTS idx_tickets_attendee_user ON tickets (attendee_user_id);
 CREATE INDEX IF NOT EXISTS idx_tickets_type ON tickets (ticket_type_id);
 CREATE INDEX IF NOT EXISTS idx_payments_order ON payments (order_id);
+CREATE INDEX IF NOT EXISTS idx_payments_agent ON payments (agent_id);
+CREATE INDEX IF NOT EXISTS idx_payments_channel ON payments (channel, status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_ext_ref ON payments (external_reference) WHERE COALESCE(external_reference, '') <> '';
 CREATE INDEX IF NOT EXISTS idx_scans_ticket ON scans (ticket_id);
 CREATE INDEX IF NOT EXISTS idx_waitlist_event ON waitlist (event_id);
 CREATE INDEX IF NOT EXISTS idx_notifications_event ON notifications (event_id);

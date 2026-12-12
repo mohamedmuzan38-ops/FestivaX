@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Wifi, WifiOff, RefreshCw, Search, CheckCircle, AlertTriangle, XCircle } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Camera, Wifi, WifiOff, RefreshCw, Search, CheckCircle, AlertTriangle, XCircle, Store } from 'lucide-react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { apiRequest, formatDate } from '../api/client.js';
 import StatusBadge from '../components/StatusBadge.jsx';
@@ -212,14 +213,19 @@ export default function ScannerPage() {
       <div className="card">
         <div className="between responsive-stack-xs" style={{ marginBottom: '0.75rem' }}>
           <h1 style={{ margin: 0, fontSize: '1.35rem' }}>Contrôle d’accès &amp; Scan QR</h1>
-          <button
-            type="button"
-            className={`btn btn-sm ${offlineMode ? 'btn-coral' : 'btn-secondary'}`}
-            onClick={() => setOfflineMode(!offlineMode)}
-          >
-            {offlineMode ? <WifiOff size={15} /> : <Wifi size={15} />}
-            {offlineMode ? 'Mode Hors-ligne' : 'Mode En ligne'}
-          </button>
+          <div className="row responsive-stack-xs">
+            <Link to="/cashier" className="btn btn-sm btn-primary">
+              <Store size={15} /> Caisse sur place
+            </Link>
+            <button
+              type="button"
+              className={`btn btn-sm ${offlineMode ? 'btn-coral' : 'btn-secondary'}`}
+              onClick={() => setOfflineMode(!offlineMode)}
+            >
+              {offlineMode ? <WifiOff size={15} /> : <Wifi size={15} />}
+              {offlineMode ? 'Mode Hors-ligne' : 'Mode En ligne'}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-2">

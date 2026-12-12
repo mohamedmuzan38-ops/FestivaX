@@ -27,8 +27,10 @@ export function parseTicketRow(row) {
   } catch {
     perks = [];
   }
+  const isActive = ['valid', 'used'].includes(row.status);
   return {
     ...row,
+    qr_token: isActive ? row.qr_token : null,
     ticket_tier: row.ticket_tier || 'standard',
     ticket_perks: Array.isArray(perks) ? perks : [],
     attendee_user_id: row.attendee_user_id || null,

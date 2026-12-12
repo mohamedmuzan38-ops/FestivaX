@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Calendar, Ticket, ShoppingBag, LayoutDashboard, QrCode, Shield, LogIn, LogOut, User, Menu, X } from 'lucide-react';
+import { Calendar, Ticket, ShoppingBag, LayoutDashboard, QrCode, Store, Shield, LogIn, LogOut, User, Menu, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
 
 export default function Navbar() {
@@ -57,10 +57,16 @@ export default function Navbar() {
             </Link>
           )}
           {user && ['organizer', 'scanner', 'admin'].includes(user.role) && (
-            <Link to="/scanner" className={isActive('/scanner')}>
-              <QrCode size={16} />
-              Scanner
-            </Link>
+            <>
+              <Link to="/scanner" className={isActive('/scanner')}>
+                <QrCode size={16} />
+                Scanner
+              </Link>
+              <Link to="/cashier" className={isActive('/cashier')}>
+                <Store size={16} />
+                Encaissement
+              </Link>
+            </>
           )}
           {user?.role === 'admin' && (
             <Link to="/admin" className={isActive('/admin')}>
@@ -120,10 +126,16 @@ export default function Navbar() {
           </Link>
         )}
         {user && ['organizer', 'scanner', 'admin'].includes(user.role) && (
-          <Link to="/scanner" className={isActive('/scanner')} onClick={closeMenu}>
-            <QrCode size={17} />
-            Scanner
-          </Link>
+          <>
+            <Link to="/scanner" className={isActive('/scanner')} onClick={closeMenu}>
+              <QrCode size={17} />
+              Scanner
+            </Link>
+            <Link to="/cashier" className={isActive('/cashier')} onClick={closeMenu}>
+              <Store size={17} />
+              Encaissement
+            </Link>
+          </>
         )}
         {user?.role === 'admin' && (
           <Link to="/admin" className={isActive('/admin')} onClick={closeMenu}>

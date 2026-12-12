@@ -213,16 +213,20 @@ export async function seedIfEmpty(db = getDb()) {
       `
         INSERT INTO orders (
           id, order_number, event_id, user_id, buyer_name, buyer_email, buyer_phone,
-          is_guest, subtotal_cents, fee_cents, total_cents, currency, status, payment_method
-        ) VALUES ($1, 'CMD-DEMO0001', $2, $3, 'Amira Benali', 'participant@evt.local', '+33 6 99 88 77 66', 0, 150000, 7500, 150000, 'GNF', 'paid', 'card')
+          is_guest, subtotal_cents, fee_cents, total_cents, currency, status,
+          payment_method, payment_channel, payment_operator, payment_reference, paid_at
+        ) VALUES ($1, 'CMD-DEMO0001', $2, $3, 'Amira Benali', 'participant@evt.local', '+33 6 99 88 77 66', 0, 150000, 7500, 150000, 'GNF', 'paid', 'mobile_money', 'online_mobile_money', 'orange_money', 'TX-DEMO0001', NOW())
       `,
       [ord1, evt1, partId]
     );
 
     await tx.execute(
       `
-        INSERT INTO payments (id, order_id, provider, reference, method, amount_cents, currency, status, receipt_number)
-        VALUES ($1, $2, 'evt-pay-sim', 'TX-DEMO0001', 'card', 150000, 'GNF', 'paid', 'REC-2026-DEMO01')
+        INSERT INTO payments (
+          id, order_id, provider, reference, external_reference, method, channel, operator,
+          verified_via, amount_cents, currency, status, receipt_number, paid_at
+        )
+        VALUES ($1, $2, 'orange_money', 'TX-DEMO0001', 'OM-DEMO0001', 'mobile_money', 'online_mobile_money', 'orange_money', 'webhook_hmac', 150000, 'GNF', 'paid', 'REC-2026-DEMO01', NOW())
       `,
       [generateId('pay'), ord1]
     );

@@ -11,109 +11,28 @@ import { resolveHttpError } from '../middleware/errorHandler.js';
 import { validateGuineaPhone } from '../utils/phone.js';
 import {
   ATTENDEE_IS_REGISTERED_SQL,
-  findRegisteredUserForAttendee,
   parseTicketRow,
 } from '../utils/ticketHelpers.js';
+import {
+  confirmOrderTicketsAndAttribute,
+  releaseOrderInventory,
+} from '../utils/orderLifecycle.js';
 
 const router = express.Router();
 
-async function resolveBeneficiaryForTicket(db, ticket, order) {
-  if (
-    !ticket.is_gift &&
-    order.user_id &&
-    (!ticket.attendee_email ||
-      ticket.attendee_email.toLowerCase() === String(order.buyer_email || '').toLowerCase())
-  ) {
-    const owner = await db.queryOne(
-      "SELECT id, name, email, phone FROM users WHERE id = $1 AND status = 'active'",
-      [order.user_id]
-    );
-    if (owner) return owner;
-  }
-  return findRegisteredUserForAttendee(db, {
-    email: ticket.attendee_email,
-    phone: ticket.attendee_phone,
-  });
-}
-
-async function attributeValidOrderTickets(db, order, event, tickets) {
-  const attributions = [];
-  let ownCount = 0;
-
-  for (const t of tickets) {
-    const beneficiaryUser = await resolveBeneficiaryForTicket(db, t, order);
-    const beneficiaryUserId = beneficiaryUser?.id || null;
-
-    await db.execute(
-      `
-        UPDATE tickets
-        SET status = 'valid',
-            attendee_user_id = $1,
-            attributed_at = COALESCE(attributed_at, NOW())
-        WHERE id = $2
-      `,
-      [beneficiaryUserId, t.id]
-    );
-
-    const isRecipientOther = Boolean(
-      t.is_gift ||
-        (beneficiaryUserId && order.user_id && beneficiaryUserId !== order.user_id) ||
-        (t.attendee_email &&
-          order.buyer_email &&
-          t.attendee_email.toLowerCase() !== order.buyer_email.toLowerCase())
-    );
-
-    if (!isRecipientOther) {
-      ownCount += 1;
-    } else {
-      const channel = ['sms', 'whatsapp', 'email'].includes(t.delivery_channel) ? t.delivery_channel : 'email';
-      const recipient = t.attendee_email || beneficiaryUser?.email || t.attendee_phone || order.buyer_email;
-      await sendNotification(db, {
-        eventId: event.id,
-        userId: beneficiaryUserId,
-        recipientEmail: recipient,
-        channel,
-        type: 'ticket_gifted',
-        subject: `${order.buyer_name} vous a attribué un billet pour ${event.title}`,
-        body: beneficiaryUserId
-          ? `Bonjour ${t.attendee_name}, votre billet ${t.ticket_number} est prêt et rattaché à votre compte dans « Mes billets » (ou via /ticket/${t.share_token}).`
-          : `Bonjour ${t.attendee_name}, votre billet ${t.ticket_number} est prêt ! Accédez à votre QR code et PDF via votre lien sécurisé : /ticket/${t.share_token}`,
-      });
-    }
-
-    attributions.push({
-      ticketId: t.id,
-      ticketNumber: t.ticket_number,
-      attendeeName: t.attendee_name,
-      attendeeUserId: beneficiaryUserId,
-      isGift: Boolean(t.is_gift),
-    });
-  }
-
-  await sendNotification(db, {
-    eventId: event.id,
-    userId: order.user_id,
-    recipientEmail: order.buyer_email,
-    type: 'ticket_issued',
-    subject: `Confirmation de votre commande ${order.order_number} - ${event.title}`,
-    body:
-      ownCount > 0
-        ? `Commande ${order.order_number} confirmée (${tickets.length} billet(s)). Retrouvez vos billets personnels dans « Mes billets » et vos achats dans « Mes commandes ».`
-        : `Commande ${order.order_number} confirmée (${tickets.length} billet(s) attribué(s) aux bénéficiaires). Retrouvez le récapitulatif dans « Mes commandes ».`,
-  });
-
-  await logAudit(db, {
-    actorId: order.user_id || null,
-    actorEmail: order.buyer_email,
-    action: 'TICKETS_ATTRIBUTED',
-    targetType: 'order',
-    targetId: order.id,
-    details: { orderNumber: order.order_number, attributions },
-  });
-}
-
-async function issueOrderTickets(db, order, event) {
+async function issueOrderTickets(db, order, event, actor = {}) {
   const tickets = await db.queryAll('SELECT * FROM tickets WHERE order_id = $1', [order.id]);
+  const nextTicketStatus = event.require_manual_approval ? 'pending' : 'valid';
+
+  if (nextTicketStatus === 'valid') {
+    await confirmOrderTicketsAndAttribute(db, order, event, {
+      actorId: actor.actorId || order.user_id || null,
+      actorEmail: actor.actorEmail || order.buyer_email,
+      releaseReservedStock: true,
+    });
+    return;
+  }
+
   for (const t of tickets) {
     if (t.status === 'reserved') {
       await db.execute(
@@ -127,24 +46,19 @@ async function issueOrderTickets(db, order, event) {
       );
     }
   }
-  const nextTicketStatus = event.require_manual_approval ? 'pending' : 'valid';
   await db.execute(
-    "UPDATE tickets SET status = $1 WHERE order_id = $2 AND status IN ('reserved', 'pending')",
-    [nextTicketStatus, order.id]
+    "UPDATE tickets SET status = 'pending' WHERE order_id = $1 AND status IN ('reserved', 'pending')",
+    [order.id]
   );
 
-  if (nextTicketStatus === 'valid') {
-    await attributeValidOrderTickets(db, order, event, tickets);
-  } else {
-    await sendNotification(db, {
-      eventId: event.id,
-      userId: order.user_id,
-      recipientEmail: order.buyer_email,
-      type: 'registration_pending',
-      subject: `Inscription en attente de validation - ${event.title}`,
-      body: `Votre demande (${order.order_number}) est enregistrée et en attente de validation par l'organisateur.`,
-    });
-  }
+  await sendNotification(db, {
+    eventId: event.id,
+    userId: order.user_id,
+    recipientEmail: order.buyer_email,
+    type: 'registration_pending',
+    subject: `Inscription en attente de validation - ${event.title}`,
+    body: `Votre demande (${order.order_number}) est enregistrée et en attente de validation par l'organisateur.`,
+  });
 }
 
 router.post('/reserve', optionalAuth, async (req, res) => {
@@ -155,7 +69,7 @@ router.post('/reserve', optionalAuth, async (req, res) => {
     buyerEmail,
     buyerPhone = '',
     promoCode = '',
-    paymentMethod = 'card',
+    paymentMethod = 'mobile_money',
     customAnswers = {},
   } = req.body || {};
 
@@ -363,7 +277,7 @@ router.post('/reserve', optionalAuth, async (req, res) => {
           feeCents,
           totalCents,
           currency,
-          isFree ? 'free' : paymentMethod,
+          isFree ? 'free' : ['mobile_money', 'onsite'].includes(paymentMethod) ? paymentMethod : 'mobile_money',
           reservedUntil,
           JSON.stringify(customAnswers),
         ]
@@ -409,7 +323,8 @@ router.post('/reserve', optionalAuth, async (req, res) => {
       }
 
       const order = await tx.queryOne('SELECT * FROM orders WHERE id = $1', [orderId]);
-      const tickets = await tx.queryAll('SELECT * FROM tickets WHERE order_id = $1', [orderId]);
+      const rawTickets = await tx.queryAll('SELECT * FROM tickets WHERE order_id = $1', [orderId]);
+      const tickets = rawTickets.map((t) => parseTicketRow(t));
       return { order, tickets };
     });
 
@@ -425,98 +340,11 @@ router.post('/reserve', optionalAuth, async (req, res) => {
   }
 });
 
-router.post('/:id/pay', optionalAuth, async (req, res) => {
-  const { method = 'card', simulateFailure = false } = req.body || {};
-  const db = getDb();
-  await releaseExpiredReservations(db);
-
-  try {
-    const result = await withTransaction(db, async (tx) => {
-      const order = await tx.queryOne('SELECT * FROM orders WHERE id = $1', [req.params.id]);
-      if (!order) throw Object.assign(new Error('Commande introuvable.'), { status: 404 });
-      if (order.status === 'paid') {
-        const tickets = await tx.queryAll('SELECT * FROM tickets WHERE order_id = $1', [order.id]);
-        const payment = await tx.queryOne('SELECT * FROM payments WHERE order_id = $1', [order.id]);
-        return { order, tickets, payment, alreadyPaid: true };
-      }
-      if (order.status !== 'reserved') {
-        throw Object.assign(new Error(`Impossible de payer une commande au statut "${order.status}".`), { status: 400 });
-      }
-      if (order.reserved_until && new Date(order.reserved_until) < new Date()) {
-        throw Object.assign(new Error('La réservation temporaire a expiré.'), { status: 410 });
-      }
-
-      const event = await tx.queryOne('SELECT * FROM events WHERE id = $1', [order.event_id]);
-      const payId = generateId('pay');
-      const reference = `TX-${generateId().slice(0, 10).toUpperCase()}`;
-
-      if (simulateFailure) {
-        await tx.execute(
-          `
-            INSERT INTO payments (id, order_id, provider, reference, method, amount_cents, currency, status)
-            VALUES ($1, $2, 'evt-pay-sim', $3, $4, $5, $6, 'failed')
-          `,
-          [payId, order.id, reference, method, order.total_cents, order.currency]
-        );
-        throw Object.assign(new Error('Le paiement a échoué auprès du prestataire.'), { status: 402 });
-      }
-
-      const receiptNumber = `REC-${new Date().getFullYear()}-${generateId().slice(0, 6).toUpperCase()}`;
-      await tx.execute(
-        `
-          INSERT INTO payments (id, order_id, provider, reference, method, amount_cents, currency, status, receipt_number)
-          VALUES ($1, $2, $3, $4, $5, $6, $7, 'paid', $8)
-        `,
-        [
-          payId,
-          order.id,
-          method === 'onsite' ? 'onsite-manual' : 'evt-pay-sim',
-          reference,
-          method,
-          order.total_cents,
-          order.currency,
-          receiptNumber,
-        ]
-      );
-
-      const nextStatus = event.require_manual_approval ? 'pending_approval' : 'paid';
-      await tx.execute(
-        `
-          UPDATE orders SET status = $1, payment_method = $2, reserved_until = NULL, updated_at = NOW()
-          WHERE id = $3
-        `,
-        [nextStatus, method, order.id]
-      );
-
-      const updatedOrder = await tx.queryOne('SELECT * FROM orders WHERE id = $1', [order.id]);
-      await issueOrderTickets(tx, updatedOrder, event);
-
-      await logAudit(tx, {
-        actorId: req.user?.id || null,
-        actorEmail: req.user?.email || order.buyer_email,
-        action: 'ORDER_PAID',
-        targetType: 'order',
-        targetId: order.id,
-        details: { method, amount_cents: order.total_cents, receiptNumber },
-        ipAddress: req.ip,
-      });
-
-      const tickets = await tx.queryAll('SELECT * FROM tickets WHERE order_id = $1', [order.id]);
-      const payment = await tx.queryOne('SELECT * FROM payments WHERE id = $1', [payId]);
-      return { order: updatedOrder, tickets, payment, alreadyPaid: false };
-    });
-
-    let deliveries = [];
-    if (!result.alreadyPaid && result.order?.status === 'paid') {
-      deliveries = await dispatchOrderDeliveries(db, result.order.id, resolvePublicOrigin(req));
-    }
-
-    const { alreadyPaid, ...payload } = result;
-    res.json({ ...payload, deliveries });
-  } catch (err) {
-    const { status, message } = resolveHttpError(err);
-    res.status(status).json({ error: message });
-  }
+router.post('/:id/pay', optionalAuth, async (_req, res) => {
+  return res.status(400).json({
+    error:
+      'La validation directe ou simulée de paiement est désactivée. Utilisez POST /api/payments/mobile-money/initiate (confirmation par webhook/API fournisseur) ou POST /api/payments/onsite/select (encaissement par un agent autorisé).',
+  });
 });
 
 router.post('/:id/approve', requireAuth, async (req, res) => {
@@ -527,14 +355,24 @@ router.post('/:id/approve', requireAuth, async (req, res) => {
   const access = await getEventAccess(db, order.event_id, req.user);
   if (!access.isCoOrganizer) return res.status(403).json({ error: 'Accès refusé.' });
 
+  if (order.status !== 'pending_approval') {
+    return res.status(409).json({
+      error:
+        'Seules les inscriptions déjà réglées (ou gratuites) en attente de validation peuvent être approuvées ici. Utilisez la caisse agent pour encaisser un paiement sur place.',
+    });
+  }
+
   await withTransaction(db, async (tx) => {
     const event = await tx.queryOne('SELECT * FROM events WHERE id = $1', [order.event_id]);
-    await tx.execute("UPDATE orders SET status = 'paid', updated_at = NOW() WHERE id = $1", [order.id]);
-    const pendingTickets = await tx.queryAll(
-      "SELECT * FROM tickets WHERE order_id = $1 AND status = 'pending'",
-      [order.id]
-    );
-    await attributeValidOrderTickets(tx, order, event, pendingTickets);
+    await tx.execute("UPDATE orders SET status = 'paid', paid_at = COALESCE(paid_at, NOW()), updated_at = NOW() WHERE id = $1", [
+      order.id,
+    ]);
+    const refreshedOrder = await tx.queryOne('SELECT * FROM orders WHERE id = $1', [order.id]);
+    await confirmOrderTicketsAndAttribute(tx, refreshedOrder, event, {
+      actorId: req.user.id,
+      actorEmail: req.user.email,
+      releaseReservedStock: false,
+    });
     await sendNotification(tx, {
       eventId: event.id,
       userId: order.user_id,
@@ -570,29 +408,21 @@ router.post('/:id/cancel', optionalAuth, async (req, res) => {
   }
 
   await withTransaction(db, async (tx) => {
-    const tickets = await tx.queryAll('SELECT * FROM tickets WHERE order_id = $1', [order.id]);
-    for (const t of tickets) {
-      if (t.status === 'reserved') {
-        await tx.execute(
-          'UPDATE ticket_types SET quantity_reserved = GREATEST(0, quantity_reserved - 1) WHERE id = $1',
-          [t.ticket_type_id]
-        );
-      } else if (['valid', 'pending', 'used'].includes(t.status)) {
-        await tx.execute(
-          'UPDATE ticket_types SET quantity_sold = GREATEST(0, quantity_sold - 1) WHERE id = $1',
-          [t.ticket_type_id]
-        );
-      }
-    }
-
     const refunded = order.total_cents > 0 && order.status === 'paid';
     const nextOrderStatus = refunded ? 'refunded' : 'cancelled';
     const nextTicketStatus = refunded ? 'refunded' : 'cancelled';
 
-    await tx.execute('UPDATE tickets SET status = $1 WHERE order_id = $2', [nextTicketStatus, order.id]);
-    await tx.execute('UPDATE orders SET status = $1, updated_at = NOW() WHERE id = $2', [nextOrderStatus, order.id]);
+    await releaseOrderInventory(tx, order, { nextOrderStatus, nextTicketStatus });
+
     if (refunded) {
-      await tx.execute("UPDATE payments SET status = 'refunded', updated_at = NOW() WHERE order_id = $1", [order.id]);
+      await tx.execute("UPDATE payments SET status = 'refunded', updated_at = NOW() WHERE order_id = $1 AND status = 'paid'", [
+        order.id,
+      ]);
+    } else {
+      await tx.execute(
+        "UPDATE payments SET status = 'cancelled', updated_at = NOW() WHERE order_id = $1 AND status IN ('pending', 'processing')",
+        [order.id]
+      );
     }
 
     await notifyWaitlistIfAvailable(tx, order.event_id);
@@ -629,10 +459,18 @@ router.get('/mine', requireAuth, async (req, res) => {
     `
       SELECT o.*, e.title AS event_title, e.start_at AS event_start_at, e.end_at AS event_end_at,
         e.location_name, e.address,
-        p.receipt_number, p.reference AS payment_reference, p.status AS payment_status
+        p.receipt_number, COALESCE(o.payment_reference, p.reference) AS payment_reference,
+        p.status AS payment_status, p.channel AS latest_payment_channel, p.operator AS latest_payment_operator,
+        p.agent_name AS payment_agent_name, COALESCE(o.paid_at, p.paid_at) AS paid_at
       FROM orders o
       JOIN events e ON e.id = o.event_id
-      LEFT JOIN payments p ON p.order_id = o.id
+      LEFT JOIN LATERAL (
+        SELECT p1.receipt_number, p1.reference, p1.status, p1.channel, p1.operator, p1.agent_name, p1.paid_at
+        FROM payments p1
+        WHERE p1.order_id = o.id
+        ORDER BY (CASE WHEN p1.status = 'paid' THEN 0 ELSE 1 END), p1.created_at DESC
+        LIMIT 1
+      ) p ON TRUE
       WHERE o.user_id = $1 OR LOWER(o.buyer_email) = $2
       ORDER BY o.created_at DESC
     `,
@@ -710,10 +548,18 @@ router.get('/:id', optionalAuth, async (req, res) => {
   const order = await db.queryOne(
     `
       SELECT o.*, e.title AS event_title, e.start_at AS event_start_at, e.location_name, e.address,
-        p.receipt_number, p.reference AS payment_reference, p.status AS payment_status
+        p.receipt_number, COALESCE(o.payment_reference, p.reference) AS payment_reference,
+        p.status AS payment_status, p.channel AS latest_payment_channel, p.operator AS latest_payment_operator,
+        p.agent_name AS payment_agent_name, COALESCE(o.paid_at, p.paid_at) AS paid_at
       FROM orders o
       JOIN events e ON e.id = o.event_id
-      LEFT JOIN payments p ON p.order_id = o.id
+      LEFT JOIN LATERAL (
+        SELECT p1.receipt_number, p1.reference, p1.status, p1.channel, p1.operator, p1.agent_name, p1.paid_at
+        FROM payments p1
+        WHERE p1.order_id = o.id
+        ORDER BY (CASE WHEN p1.status = 'paid' THEN 0 ELSE 1 END), p1.created_at DESC
+        LIMIT 1
+      ) p ON TRUE
       WHERE o.id = $1
     `,
     [req.params.id]

@@ -51,6 +51,10 @@ router.get('/mine', requireAuth, async (req, res) => {
       JOIN events e ON e.id = t.event_id
       JOIN orders o ON o.id = t.order_id
       WHERE (
+        t.status IN ('valid', 'used', 'refunded')
+        OR (t.status = 'pending' AND o.status IN ('paid', 'pending_approval'))
+      )
+      AND (
         t.attendee_user_id = $1
         OR (
           COALESCE(t.attendee_user_id, '') = ''

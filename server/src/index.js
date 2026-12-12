@@ -15,6 +15,7 @@ import ticketsRoutes from './routes/tickets.js';
 import scanRoutes from './routes/scan.js';
 import dashboardRoutes from './routes/dashboard.js';
 import adminRoutes from './routes/admin.js';
+import paymentsRoutes from './routes/payments.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -29,7 +30,14 @@ export async function createApp({ skipSeed = false } = {}) {
   const app = express();
   app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: false }));
   app.use(cors({ origin: config.clientOrigin }));
-  app.use(express.json({ limit: '20mb' }));
+  app.use(
+    express.json({
+      limit: '20mb',
+      verify: (req, _res, buf) => {
+        req.rawBody = buf.toString('utf8');
+      },
+    })
+  );
 
   const uploadsDir = path.resolve(__dirname, '..', 'uploads');
   if (!isServerless) {
@@ -55,6 +63,7 @@ export async function createApp({ skipSeed = false } = {}) {
   app.use('/api/scan', scanRoutes);
   app.use('/api/dashboard', dashboardRoutes);
   app.use('/api/admin', adminRoutes);
+  app.use('/api/payments', paymentsRoutes);
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Route API introuvable.' });

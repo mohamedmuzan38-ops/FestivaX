@@ -9,6 +9,7 @@ import MyTicketsPage from './pages/MyTicketsPage.jsx';
 import MyOrdersPage from './pages/MyOrdersPage.jsx';
 import OrganizerDashboardPage from './pages/OrganizerDashboardPage.jsx';
 import ScannerPage from './pages/ScannerPage.jsx';
+import AgentCashierPage from './pages/AgentCashierPage.jsx';
 import AdminPage from './pages/AdminPage.jsx';
 import AuthPage from './pages/AuthPage.jsx';
 import PublicTicketPage from './pages/PublicTicketPage.jsx';
@@ -51,6 +52,14 @@ function AppShell() {
             element={
               <ProtectedRoute roles={['organizer', 'scanner', 'admin']}>
                 <ScannerPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/cashier"
+            element={
+              <ProtectedRoute roles={['organizer', 'scanner', 'admin']}>
+                <AgentCashierPage />
               </ProtectedRoute>
             }
           />

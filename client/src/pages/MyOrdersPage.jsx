@@ -199,6 +199,22 @@ export default function MyOrdersPage() {
                     <div><StatusBadge status={o.payment_status || o.status} /></div>
                   </div>
                   <div>
+                    <span className="muted">Mode / Référence</span>
+                    <strong>
+                      {o.payment_channel === 'onsite' || o.payment_method === 'onsite'
+                        ? `Sur place${o.payment_operator && o.payment_operator !== 'onsite_pending' ? ` · ${o.payment_operator}` : ''}`
+                        : o.payment_method === 'free'
+                          ? 'Gratuit'
+                          : `Mobile Money${o.payment_operator ? ` · ${o.payment_operator}` : ''}`}
+                    </strong>
+                    {o.payment_reference && (
+                      <span className="muted" style={{ fontSize: '0.78rem' }}>
+                        <code>{o.payment_reference}</code>
+                        {o.payment_agent_name ? ` · Agent : ${o.payment_agent_name}` : ''}
+                      </span>
+                    )}
+                  </div>
+                  <div>
                     <span className="muted">Bénéficiaires</span>
                     <strong>
                       {items.map((it) => it.attendee_name).filter(Boolean).join(', ') || '-'}
@@ -217,12 +233,12 @@ export default function MyOrdersPage() {
                   </button>
 
                   <div className="row responsive-stack-xs">
-                    {o.status === 'reserved' && (
+                    {['reserved', 'pending_payment', 'payment_processing'].includes(o.status) && (
                       <Link to={`/checkout/${o.id}`} className="btn btn-coral btn-sm">
-                        <CreditCard size={14} /> Finaliser le paiement
+                        <CreditCard size={14} /> {o.status === 'pending_payment' ? 'Référence guichet' : 'Finaliser le paiement'}
                       </Link>
                     )}
-                    {['paid', 'reserved', 'pending_approval'].includes(o.status) && (
+                    {['paid', 'reserved', 'pending_payment', 'payment_processing', 'pending_approval'].includes(o.status) && (
                       <button
                         type="button"
                         className="btn btn-danger btn-sm"
